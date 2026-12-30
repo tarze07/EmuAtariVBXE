@@ -500,6 +500,9 @@ TEST(AtariHardwareTest, ConfigIniSaveAndLoadRoundTrip) {
     saved.basic_enabled = true;
     saved.stereo_pokey = true;
     saved.hle_sio = false;
+    saved.covox_enabled = false;
+    saved.rtime8_enabled = false;
+    saved.mouse_paddle = true;
     saved.vbxe_enabled = true;
     saved.vbxe_version = VbxeVersion::FX_1_24;
     saved.vbxe_base = VbxeBase::D740;
@@ -523,6 +526,9 @@ TEST(AtariHardwareTest, ConfigIniSaveAndLoadRoundTrip) {
     EXPECT_EQ(loaded.basic_enabled, true);
     EXPECT_EQ(loaded.stereo_pokey, true);
     EXPECT_EQ(loaded.hle_sio, false);
+    EXPECT_EQ(loaded.covox_enabled, false);
+    EXPECT_EQ(loaded.rtime8_enabled, false);
+    EXPECT_EQ(loaded.mouse_paddle, true);
     EXPECT_EQ(loaded.vbxe_enabled, true);
     EXPECT_EQ(loaded.vbxe_version, VbxeVersion::FX_1_24);
     EXPECT_EQ(loaded.vbxe_base, VbxeBase::D740);
@@ -535,4 +541,237 @@ TEST(AtariHardwareTest, ConfigIniSaveAndLoadRoundTrip) {
     EXPECT_EQ(loaded.os_rom_path, "roms/altirraos.rom");
     EXPECT_EQ(loaded.basic_rom_path, "roms/basic.rom");
 }
+
+TEST(AtariHardwareTest, BreakpointsWatchpointsAndRamPoke) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Program at $2000:
+    //   $2000: LDA #$42
+    //   $2002: STA $3000
+    //   $2005: LDA #$99
+    //   $2007: STA $3001
+    //   $200A: JMP $2000
+    const u8 prog[] = {
+        0xA9, 0x42,
+        0x8D, 0x00, 0x30,
+        0xA9, 0x99,
+        0x8D, 0x01, 0x30,
+        0x4C, 0x00, 0x20
+    };
+    for (std::size_t i = 0; i < sizeof(prog); ++i) {
+        sys.pokeMemory(static_cast<u16>(0x2000 + i), prog[i]);
+    }
+    EXPECT_EQ(sys.peekMemory(0x2000), 0xA9);
+    sys.cpu().setPC(0x2000);
+
+    // Watch write to $3000 and set execution breakpoint at $2005
+    sys.setWatchpoint(0x3000, false, true);
+    sys.addBreakpoint(0x2005);
+
+    // 1. Run until write watchpoint triggers on STA $3000
+    sys.runCycles(50);
+    ASSERT_TRUE(sys.hasDebugTrap());
+    auto tr = sys.lastDebugTrap();
+    EXPECT_EQ(tr.kind, DebugTrapKind::WatchpointWrite);
+    EXPECT_EQ(tr.addr, 0x3000);
+    EXPECT_EQ(tr.value, 0x42);
+
+    // 2. Clear trap & watchpoint, continue until BP @ $2005
+    sys.clearDebugTrap();
+    sys.clearWatchpoint(0x3000);
+    sys.runCycles(50);
+    ASSERT_TRUE(sys.hasDebugTrap());
+    tr = sys.lastDebugTrap();
+    EXPECT_EQ(tr.kind, DebugTrapKind::Breakpoint);
+    EXPECT_EQ(tr.addr, 0x2005);
+    EXPECT_EQ(sys.cpu().pc(), 0x2005);
+    EXPECT_EQ(sys.cpu().a(), 0x42); // Stopped BEFORE executing LDA #$99
+
+    // 3. Single step past breakpoint executes LDA #$99
+    sys.stepInstruction();
+    EXPECT_EQ(sys.cpu().a(), 0x99);
+    EXPECT_EQ(sys.cpu().pc(), 0x2007);
+}
+
+TEST(AtariHardwareTest, Covox4ChannelStereoDacAudioMix) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.stereo_pokey = false;
+    cfg.covox_enabled = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Silence all POKEY channels
+    for (u16 r = 0xD201; r <= 0xD207; r += 2) {
+        sys.bus().cpuWrite(r, 0x00);
+    }
+    sys.bus().ramByte(0x2000) = 0x4C;
+    sys.bus().ramByte(0x2001) = 0x00;
+    sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+
+    // Drive Covox channel 0 ($D600 -> Left) with square wave, keep Right ($D601/$D602) centered at $80
+    for (int i = 0; i < 20; ++i) {
+        sys.bus().cpuWrite(0xD600, (i & 1) ? 0xF0 : 0x10);
+        sys.runCycles(80);
+    }
+
+    std::vector<i16> stereo;
+    sys.consumeStereoAudioSamples(stereo);
+    ASSERT_GE(stereo.size(), 40u);
+
+    int max_l = 0, max_r = 0;
+    for (std::size_t i = 0; i < stereo.size(); i += 2) {
+        max_l = std::max(max_l, std::abs(static_cast<int>(stereo[i])));
+        max_r = std::max(max_r, std::abs(static_cast<int>(stereo[i + 1])));
+    }
+    EXPECT_GT(max_l, 1000);
+    EXPECT_EQ(max_r, 0);
+
+    // Now drive Covox channel 1 ($D601 -> Right) while holding Left at $80
+    sys.bus().cpuWrite(0xD600, 0x80);
+    for (int i = 0; i < 20; ++i) {
+        sys.bus().cpuWrite(0xD601, (i & 1) ? 0xF0 : 0x10);
+        sys.runCycles(80);
+    }
+    stereo.clear();
+    sys.consumeStereoAudioSamples(stereo);
+    max_r = 0;
+    for (std::size_t i = 0; i < stereo.size(); i += 2) {
+        max_r = std::max(max_r, std::abs(static_cast<int>(stereo[i + 1])));
+    }
+    EXPECT_GT(max_r, 1000);
+}
+
+TEST(AtariHardwareTest, RTime8RealTimeClockAndBatteryRam) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.rtime8_enabled = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Fixed UTC timestamp: 2026-07-19 14:35:48 UTC (1784471748)
+    sys.rtime8().setFixedTime(static_cast<std::time_t>(1784471748));
+
+    auto readRtcReg = [&](u8 reg) -> u8 {
+        sys.bus().cpuWrite(0xD5B8, reg);
+        u8 hi = sys.bus().cpuRead(0xD5B8) & 0x0F;
+        u8 lo = sys.bus().cpuRead(0xD5B8) & 0x0F;
+        return static_cast<u8>((hi << 4) | lo);
+    };
+
+    EXPECT_EQ(readRtcReg(0), 0x48); // Seconds = 48 BCD
+    EXPECT_EQ(readRtcReg(1), 0x35); // Minutes = 35 BCD
+    EXPECT_EQ(readRtcReg(2), 0x14); // Hours   = 14 BCD
+    EXPECT_EQ(readRtcReg(3), 0x19); // Day     = 19 BCD
+    EXPECT_EQ(readRtcReg(4), 0x07); // Month   = 07 BCD
+    EXPECT_EQ(readRtcReg(5), 0x26); // Year    = 26 BCD
+
+    // Write $A5 to battery-backed RAM register 8 via 3-write nibble sequence
+    sys.bus().cpuWrite(0xD5B8, 8);
+    sys.bus().cpuWrite(0xD5B8, 0x0A);
+    sys.bus().cpuWrite(0xD5B8, 0x05);
+    EXPECT_EQ(readRtcReg(8), 0xA5);
+}
+
+TEST(AtariHardwareTest, ExtendedCartridgeMappersOssMegaCartAndSdx) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.rtime8_enabled = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // 1. .CAR Type 15: OSS M091 16 KB (4 x 4 KB banks; bank 0 fixed at $B000, switchable at $A000)
+    std::vector<u8> oss(16 + 16384, 0);
+    oss[0] = 'C'; oss[1] = 'A'; oss[2] = 'R'; oss[3] = 'T';
+    oss[7] = 15;
+    for (int b = 0; b < 4; ++b) oss[16 + b * 4096] = static_cast<u8>(0x10 + b);
+    ASSERT_TRUE(sys.loadCartBytes(oss));
+    EXPECT_EQ(sys.bus().cpuRead(0xB000), 0x10); // Fixed bank 0
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x11); // Default bank 1
+    (void)sys.bus().cpuRead(0xD509);            // Select bank 2
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x12);
+    (void)sys.bus().cpuRead(0xD501);            // Select bank 3
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x13);
+    (void)sys.bus().cpuRead(0xD508);            // Disable cart -> TRIG3 = 0
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 0);
+
+    // 2. .CAR Type 29: MegaCart 128 KB (8 x 16 KB banks at $8000-$BFFF)
+    std::vector<u8> mega(16 + 128 * 1024, 0);
+    mega[0] = 'C'; mega[1] = 'A'; mega[2] = 'R'; mega[3] = 'T';
+    mega[7] = 29;
+    for (int b = 0; b < 8; ++b) {
+        mega[16 + b * 16384] = static_cast<u8>(0x20 + b);
+        mega[16 + b * 16384 + 8192] = static_cast<u8>(0x60 + b);
+    }
+    ASSERT_TRUE(sys.loadCartBytes(mega));
+    EXPECT_EQ(sys.bus().cpuRead(0x8000), 0x20);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x60);
+    sys.bus().cpuWrite(0xD500, 0x05); // Bank 5
+    EXPECT_EQ(sys.bus().cpuRead(0x8000), 0x25);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x65);
+    sys.bus().cpuWrite(0xD500, 0x80); // Bit 7 disables MegaCart
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 0);
+
+    // 3. .CAR Type 43: SpartaDOS X 128 KB (16 x 8 KB banks via $D5E0-$D5FF) + coexisting R-Time 8 ($D5B8)
+    std::vector<u8> sdx(16 + 128 * 1024, 0);
+    sdx[0] = 'C'; sdx[1] = 'A'; sdx[2] = 'R'; sdx[3] = 'T';
+    sdx[7] = 43;
+    for (int b = 0; b < 16; ++b) sdx[16 + b * 8192] = static_cast<u8>(0x80 + b);
+    ASSERT_TRUE(sys.loadCartBytes(sdx));
+    (void)sys.bus().cpuRead(0xD5E7); // Bank 0 (~7 & 7 = 0)
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x80);
+    (void)sys.bus().cpuRead(0xD5E0); // Bank 7 (~0 & 7 = 7)
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x87);
+    (void)sys.bus().cpuRead(0xD5F2); // Bank 8 + (~2 & 7) = 13
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x8D);
+    // R-Time 8 at $D5B8 still works alongside SDX without disturbing SDX bank!
+    sys.bus().cpuWrite(0xD5B8, 9);
+    sys.bus().cpuWrite(0xD5B8, 0x03);
+    sys.bus().cpuWrite(0xD5B8, 0x0C);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x8D);
+    (void)sys.bus().cpuRead(0xD5E8); // Disable SDX
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 0);
+}
+
+TEST(AtariHardwareTest, SecondJoystickAndPaddlesPotScan) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    sys.bus().ramByte(0x2000) = 0x4C;
+    sys.bus().ramByte(0x2001) = 0x00;
+    sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+
+    // 1. Joystick 1 (Port 1): Up + Right pressed (active low: ~0x09 = 0x06) and Fire1 = true
+    sys.setJoystick(1, 0x06, true);
+    EXPECT_EQ((sys.bus().cpuRead(0xD300) >> 4) & 0x0F, 0x06);
+    EXPECT_EQ(sys.bus().cpuRead(0xD011), 0); // TRIG1 active low = 0 when pressed
+
+    // Release Joystick 1
+    sys.setJoystick(1, 0x0F, false);
+    EXPECT_EQ(sys.bus().cpuRead(0xD011), 1);
+
+    // 2. Paddles: Paddle 0 = 77 + Fire ON (PORTA bit 2 = 0), Paddle 2 = 145 + Fire ON (PORTA bit 6 = 0)
+    sys.setPaddle(0, 77, true);
+    sys.setPaddle(2, 145, true);
+    u8 porta = sys.bus().cpuRead(0xD300);
+    EXPECT_EQ(porta & 0x04, 0x00); // Paddle 0 fire active low
+    EXPECT_EQ(porta & 0x40, 0x00); // Paddle 2 fire active low
+
+    // Trigger POKEY fast pot scan (SKCTL bit 2 = 1 -> 1 count per cycle) and POTGO ($D20B)
+    sys.bus().cpuWrite(0xD20F, 0x07);
+    sys.bus().cpuWrite(0xD20B, 0x00);
+    sys.runCycles(250);
+
+    EXPECT_EQ(sys.bus().cpuRead(0xD200), 77);  // POT0
+    EXPECT_EQ(sys.bus().cpuRead(0xD202), 145); // POT2
+    EXPECT_EQ(sys.bus().cpuRead(0xD208) & 0x05, 0x00); // ALLPOT bits 0 and 2 completed
+}
+
 

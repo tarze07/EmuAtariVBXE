@@ -328,15 +328,45 @@ bool MemoryBus::loadState(StateReader& r) {
     return r.ok();
 }
 
+// ==================== Covox ====================
+void Covox::saveState(StateWriter& w) const {
+    w.writeBytes(ch_.data(), ch_.size());
+    w.writeBool(active_);
+}
+
+bool Covox::loadState(StateReader& r) {
+    r.readBytes(ch_.data(), ch_.size());
+    active_ = r.readBool();
+    return r.ok();
+}
+
+// ==================== RTime8 ====================
+void RTime8::saveState(StateWriter& w) const {
+    w.writeU8(static_cast<u8>(state_));
+    w.writeU8(reg_);
+    w.writeU8(latched_byte_);
+    w.writeU8(write_hi_);
+    w.writeBytes(ram_.data(), ram_.size());
+}
+
+bool RTime8::loadState(StateReader& r) {
+    state_ = static_cast<State>(r.readU8());
+    reg_ = r.readU8();
+    latched_byte_ = r.readU8();
+    write_hi_ = r.readU8();
+    r.readBytes(ram_.data(), ram_.size());
+    return r.ok();
+}
+
 // ==================== AtariSystem ====================
 void AtariSystem::saveStateToBytes(std::vector<u8>& out) const {
     out.clear();
     out.reserve(600 * 1024);
     StateWriter w(out);
 
-    // Header: "AVXS" + format version 1
+    // Header: "AVXS" + format version 2
     w.writeU8('A'); w.writeU8('V'); w.writeU8('X'); w.writeU8('S');
-    w.writeU32(1);
+    w.writeU32(2);
     w.writeU64(frame_count_);
 
     cpu_.saveState(w);
@@ -348,6 +378,8 @@ void AtariSystem::saveStateToBytes(std::vector<u8>& out) const {
     vbxe_.saveState(w);
     cart_.saveState(w);
     bus_.saveState(w);
+    covox_.saveState(w);
+    rtime8_.saveState(w);
 }
 
 bool AtariSystem::loadStateFromBytes(const std::vector<u8>& bytes) {
@@ -357,7 +389,8 @@ bool AtariSystem::loadStateFromBytes(const std::vector<u8>& bytes) {
     if (r.readU8() != 'A' || r.readU8() != 'V' || r.readU8() != 'X' || r.readU8() != 'S') {
         return false;
     }
-    if (r.readU32() != 1) {
+    u32 version = r.readU32();
+    if (version != 1 && version != 2) {
         return false;
     }
 
@@ -371,6 +404,13 @@ bool AtariSystem::loadStateFromBytes(const std::vector<u8>& bytes) {
     if (!vbxe_.loadState(r)) return false;
     if (!cart_.loadState(r)) return false;
     if (!bus_.loadState(r)) return false;
+    if (version >= 2) {
+        if (!covox_.loadState(r)) return false;
+        if (!rtime8_.loadState(r)) return false;
+    } else {
+        covox_.reset();
+        rtime8_.reset();
+    }
     return r.ok();
 }
 

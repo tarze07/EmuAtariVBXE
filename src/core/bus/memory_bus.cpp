@@ -5,16 +5,18 @@
 #include "core/pia/pia.hpp"
 #include "core/vbxe/vbxe.hpp"
 #include "core/media/cartridge.hpp"
+#include "core/audio/covox.hpp"
+#include "core/rtc/rtime8.hpp"
 #include <algorithm>
 
 namespace atari {
 
-MemoryBus::MemoryBus() {
+MemoryBus::MemoryBus() : watch_flags_(65536, 0) {
     reset();
 }
 
 void MemoryBus::attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe,
-                              Pokey* pokey_right, Cartridge* cart) {
+                              Pokey* pokey_right, Cartridge* cart, Covox* covox, RTime8* rtime8) {
     antic_ = antic;
     gtia_ = gtia;
     pokey_ = pokey;
@@ -22,6 +24,8 @@ void MemoryBus::attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* p
     pia_ = pia;
     vbxe_ = vbxe;
     cart_ = cart;
+    covox_ = covox;
+    rtime8_ = rtime8;
 }
 
 void MemoryBus::configure(const SystemConfig& cfg) {
@@ -173,6 +177,9 @@ u8 MemoryBus::readIo(u16 addr) {
         case 0xD300: return pia_   ? pia_->read(addr)   : 0xFF;
         case 0xD400: return antic_ ? antic_->read(addr) : 0xFF;
         case 0xD500: {
+            if (cfg_.rtime8_enabled && rtime8_ && addr >= 0xD5B8 && addr <= 0xD5BF) {
+                return rtime8_->read(addr);
+            }
             u8 v = cart_ ? cart_->readCctl(addr) : 0xFF;
             if (gtia_ && cart_) gtia_->setCartridgeRd5(cart_->rd5());
             return v;
@@ -184,6 +191,10 @@ u8 MemoryBus::readIo(u16 addr) {
 void MemoryBus::writeIo(u16 addr, u8 val) {
     if (vbxe_ && vbxe_->matchesIoAddr(addr)) {
         vbxe_->writeReg(addr, val);
+        return;
+    }
+    if (cfg_.covox_enabled && covox_ && addr >= 0xD600 && addr <= 0xD603) {
+        covox_->write(addr, val);
         return;
     }
     switch (addr & 0xFF00) {
@@ -198,6 +209,10 @@ void MemoryBus::writeIo(u16 addr, u8 val) {
         case 0xD300: if (pia_)   pia_->write(addr, val);   break;
         case 0xD400: if (antic_) antic_->write(addr, val); break;
         case 0xD500:
+            if (cfg_.rtime8_enabled && rtime8_ && addr >= 0xD5B8 && addr <= 0xD5BF) {
+                rtime8_->write(addr, val);
+                break;
+            }
             if (cart_) {
                 cart_->writeCctl(addr, val);
                 if (gtia_) gtia_->setCartridgeRd5(cart_->rd5());
@@ -320,12 +335,54 @@ void MemoryBus::write(u16 addr, u8 val, BusMaster master) {
     base_ram_[addr] = val;
 }
 
+void MemoryBus::setWatchpoint(u16 addr, bool on_read, bool on_write) {
+    u8 old_f = watch_flags_[addr];
+    u8 new_f = static_cast<u8>((on_read ? WATCH_READ : 0) | (on_write ? WATCH_WRITE : 0));
+    if (old_f == 0 && new_f != 0) ++watch_count_;
+    else if (old_f != 0 && new_f == 0 && watch_count_ > 0) --watch_count_;
+    watch_flags_[addr] = new_f;
+}
+
+void MemoryBus::clearWatchpoint(u16 addr) {
+    setWatchpoint(addr, false, false);
+}
+
+void MemoryBus::clearAllWatchpoints() {
+    std::fill(watch_flags_.begin(), watch_flags_.end(), 0);
+    watch_count_ = 0;
+    watch_trap_ = DebugTrapEvent{};
+}
+
+std::vector<std::pair<u16, u8>> MemoryBus::listWatchpoints() const {
+    std::vector<std::pair<u16, u8>> out;
+    if (watch_count_ == 0) return out;
+    for (u32 a = 0; a < 65536; ++a) {
+        if (watch_flags_[a] != 0) {
+            out.emplace_back(static_cast<u16>(a), watch_flags_[a]);
+        }
+    }
+    return out;
+}
+
+DebugTrapEvent MemoryBus::consumeWatchTrap() {
+    DebugTrapEvent ev = watch_trap_;
+    watch_trap_ = DebugTrapEvent{};
+    return ev;
+}
+
 u8 MemoryBus::cpuRead(u16 addr) {
-    return read(addr, BusMaster::CPU);
+    u8 val = read(addr, BusMaster::CPU);
+    if (watch_count_ > 0 && (watch_flags_[addr] & WATCH_READ)) {
+        watch_trap_ = DebugTrapEvent{DebugTrapKind::WatchpointRead, addr, val, 0};
+    }
+    return val;
 }
 
 void MemoryBus::cpuWrite(u16 addr, u8 val) {
     write(addr, val, BusMaster::CPU);
+    if (watch_count_ > 0 && (watch_flags_[addr] & WATCH_WRITE)) {
+        watch_trap_ = DebugTrapEvent{DebugTrapKind::WatchpointWrite, addr, val, 0};
+    }
 }
 
 } // namespace atari

@@ -18,7 +18,7 @@ public:
     void write(u16 addr, u8 val);
 
     // Step 1 machine cycle (1.77 MHz PAL / 1.79 MHz NTSC)
-    void tickCycle(bool gtia_speaker = false);
+    void tickCycle(bool gtia_speaker = false, float external_audio = 0.0f);
 
     // Hardware SIO serial interface (SEROUT callback + SERIN byte injection)
     using SeroutCallback = void(*)(void* ctx, u8 byte);
@@ -65,6 +65,7 @@ private:
     u8 kbcode_ = 0xFF;
     u8 serin_ = 0xFF;
     bool gtia_speaker_ = false;
+    float external_audio_ = 0.0f;
     SeroutCallback serout_cb_ = nullptr;
     void* serout_ctx_ = nullptr;
     bool key_down_ = false;

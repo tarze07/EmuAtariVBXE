@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(EmuAtariVBXE VERSION 0.5.0 LANGUAGES C CXX)
+project(EmuAtariVBXE VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,8 @@ add_library(emu_core STATIC
     src/core/gtia/gtia.cpp
     src/core/antic/antic.cpp
     src/core/vbxe/vbxe.cpp
+    src/core/audio/covox.cpp
+    src/core/rtc/rtime8.cpp
     src/core/media/media.cpp
     src/core/media/cartridge.cpp
     src/core/media/wav_writer.cpp

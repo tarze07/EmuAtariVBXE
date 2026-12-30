@@ -256,16 +256,18 @@ float Pokey::computeCurrentOutput() const {
             if (out) sum += vol;
         }
     }
-    // Max POKEY sum = 60 (4 * 15); mix GTIA console speaker (~25% level)
+    // Max POKEY sum = 60 (4 * 15); mix GTIA console speaker (~25% level) + external DAC (Covox)
     float pokey_level = static_cast<float>(sum) / 60.0f;
     if (gtia_speaker_) {
         pokey_level += 0.25f;
     }
+    pokey_level += external_audio_;
     return pokey_level;
 }
 
-void Pokey::tickCycle(bool gtia_speaker) {
+void Pokey::tickCycle(bool gtia_speaker, float external_audio) {
     gtia_speaker_ = gtia_speaker;
+    external_audio_ = external_audio;
     bool poly_run = (skctl_ & 0x03) != 0;
     if (poly_run) {
         stepPolys();

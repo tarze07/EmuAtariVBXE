@@ -14,6 +14,8 @@
 #include "core/media/media.hpp"
 #include "core/media/cartridge.hpp"
 #include "core/sio/sio_bus.hpp"
+#include "core/audio/covox.hpp"
+#include "core/rtc/rtime8.hpp"
 
 namespace atari {
 
@@ -32,8 +34,30 @@ public:
     void runFrame();
     void runCycles(u64 cycles);
 
-    // Side-effect-free memory peek for disassembler/debugger
+    // Side-effect-free memory peek/poke for disassembler and 64 KB RAM hex editor
     u8 peekMemory(u16 addr) const;
+    void pokeMemory(u16 addr, u8 val);
+
+    // 6502 execution breakpoints & memory read/write watchpoints
+    void addBreakpoint(u16 addr);
+    void removeBreakpoint(u16 addr);
+    void toggleBreakpoint(u16 addr);
+    void clearAllBreakpoints();
+    bool hasBreakpoint(u16 addr) const { return breakpoints_[addr] != 0; }
+    std::vector<u16> listBreakpoints() const;
+
+    void setWatchpoint(u16 addr, bool on_read, bool on_write) { bus_.setWatchpoint(addr, on_read, on_write); }
+    void clearWatchpoint(u16 addr) { bus_.clearWatchpoint(addr); }
+    void clearAllWatchpoints() { bus_.clearAllWatchpoints(); }
+    std::vector<std::pair<u16, u8>> listWatchpoints() const { return bus_.listWatchpoints(); }
+
+    bool hasDebugTrap() const { return last_trap_.kind != DebugTrapKind::None; }
+    DebugTrapEvent lastDebugTrap() const { return last_trap_; }
+    void clearDebugTrap();
+
+    // Controller helpers (2 joysticks + 4 paddles)
+    void setJoystick(int port, u8 dir_mask_active_low, bool fire);
+    void setPaddle(int idx, u8 value, bool fire);
 
     // Media loading & export
     bool loadXex(const std::string& path);
@@ -78,6 +102,8 @@ public:
     AtrDisk& disk() { return disk_; }
     CasTape& tape() { return tape_; }
     SioBus& sio() { return sio_; }
+    Covox& covox() { return covox_; }
+    RTime8& rtime8() { return rtime8_; }
     u64 frameCount() const { return frame_count_; }
 
 private:
@@ -93,10 +119,16 @@ private:
     AtrDisk disk_;
     CasTape tape_;
     SioBus sio_;
+    Covox covox_;
+    RTime8 rtime8_;
     Antic antic_;
     Mos6502C cpu_;
 
     std::vector<u32> framebuffer_;
+    std::vector<u8> breakpoints_;
+    u32 breakpoint_count_ = 0;
+    DebugTrapEvent last_trap_{};
+    bool ignore_bp_once_ = false;
     u64 frame_count_ = 0;
 
     bool handleHleSio();

@@ -47,6 +47,9 @@ struct SystemConfig {
     bool basic_enabled = false;   // Option key held on boot disables BASIC
     bool stereo_pokey = false;
     bool hle_sio = true;          // Fast HLE SIO ($E459) in addition to hardware SIO ($D20D)
+    bool covox_enabled = true;    // 4-channel 8-bit stereo Covox DAC ($D600-$D603)
+    bool rtime8_enabled = true;   // R-Time 8 M3002 real-time clock ($D5B8-$D5BF)
+    bool mouse_paddle = false;    // Map host mouse X + LMB to Paddle 0 (POT0)
 
     // Display & UI preferences (persisted in config.ini)
     int scale = 2;
@@ -61,6 +64,21 @@ struct SystemConfig {
     std::string atr_path;
     std::string cas_path;
     std::string cart_path;
+};
+
+// Debugger execution breakpoint / memory watchpoint trap notification
+enum class DebugTrapKind : u8 {
+    None = 0,
+    Breakpoint = 1,
+    WatchpointRead = 2,
+    WatchpointWrite = 3
+};
+
+struct DebugTrapEvent {
+    DebugTrapKind kind = DebugTrapKind::None;
+    u16 addr = 0;
+    u8 value = 0;
+    u16 pc = 0;
 };
 
 // Framebuffer layout:

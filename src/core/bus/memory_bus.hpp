@@ -13,14 +13,17 @@ class Pokey;
 class Pia6520;
 class VbxeCore;
 class Cartridge;
+class Covox;
+class RTime8;
 
-// Atari XL/XE 64 KB address bus + PORTB MMU + extended RAM (130XE/RAMBO) + Cartridge + VBXE MEMAC A/B routing.
+// Atari XL/XE 64 KB address bus + PORTB MMU + extended RAM (130XE/RAMBO) + Cartridge + VBXE MEMAC A/B + Covox + R-Time 8.
 class MemoryBus : public CpuBus {
 public:
     MemoryBus();
 
     void attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe,
-                       Pokey* pokey_right = nullptr, Cartridge* cart = nullptr);
+                       Pokey* pokey_right = nullptr, Cartridge* cart = nullptr,
+                       Covox* covox = nullptr, RTime8* rtime8 = nullptr);
     void configure(const SystemConfig& cfg);
     void reset();
 
@@ -44,6 +47,17 @@ public:
     bool hasOsRom() const { return os_rom_loaded_; }
     bool hasBasicRom() const { return basic_rom_loaded_; }
 
+    // Memory watchpoints (bit 0 = Read, bit 1 = Write)
+    static constexpr u8 WATCH_READ  = 0x01;
+    static constexpr u8 WATCH_WRITE = 0x02;
+    void setWatchpoint(u16 addr, bool on_read, bool on_write);
+    void clearWatchpoint(u16 addr);
+    void clearAllWatchpoints();
+    u8 watchpointFlags(u16 addr) const { return watch_flags_[addr]; }
+    std::vector<std::pair<u16, u8>> listWatchpoints() const;
+    bool hasWatchTrap() const { return watch_trap_.kind != DebugTrapKind::None; }
+    DebugTrapEvent consumeWatchTrap();
+
     void saveState(class StateWriter& w) const;
     bool loadState(class StateReader& r);
 
@@ -55,6 +69,8 @@ private:
     Pia6520* pia_ = nullptr;
     VbxeCore* vbxe_ = nullptr;
     Cartridge* cart_ = nullptr;
+    Covox* covox_ = nullptr;
+    RTime8* rtime8_ = nullptr;
 
     SystemConfig cfg_{};
 
@@ -64,6 +80,10 @@ private:
     std::array<u8, 8192> basic_rom_{};
     bool os_rom_loaded_ = false;
     bool basic_rom_loaded_ = false;
+
+    std::vector<u8> watch_flags_;
+    u32 watch_count_ = 0;
+    DebugTrapEvent watch_trap_{};
 
     u8 readIo(u16 addr);
     void writeIo(u16 addr, u8 val);

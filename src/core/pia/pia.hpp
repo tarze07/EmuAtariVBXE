@@ -23,6 +23,8 @@ public:
 
     // Input state (active low bits: 0=up, 1=down, 2=left, 3=right)
     void setJoystick(int port, u8 dir_mask_active_low);
+    // Paddle fire buttons (0..3 map active-low to PORTA bits 2, 3, 6, 7 respectively)
+    void setPaddleFire(int paddle_idx, bool pressed);
 
     void saveState(class StateWriter& w) const;
     bool loadState(class StateReader& r);
@@ -35,8 +37,9 @@ private:
     u8 pactl_ = 0x3C;
     u8 pbctl_ = 0x3C;
 
-    u8 joy0_ = 0x0F; // active low
-    u8 joy1_ = 0x0F; // active low
+    u8 joy0_ = 0x0F;             // active low (PORTA bits 0..3)
+    u8 joy1_ = 0x0F;             // active low (PORTA bits 4..7)
+    u8 paddle_fire_mask_ = 0xFF; // active low overlay on PORTA bits 2, 3, 6, 7
 };
 
 } // namespace atari

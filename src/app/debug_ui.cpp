@@ -23,6 +23,17 @@ std::string lowerExt(const std::filesystem::path& p) {
     return ext;
 }
 
+bool parseHex16(const char* s, u16& out) {
+    if (!s || !*s) return false;
+    while (*s == ' ' || *s == '$') ++s;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (!*s) return false;
+    unsigned v = 0;
+    if (std::sscanf(s, "%x", &v) != 1 || v > 0xFFFFu) return false;
+    out = static_cast<u16>(v);
+    return true;
+}
+
 } // namespace
 #endif
 
@@ -197,9 +208,93 @@ void DebugUi::renderFileBrowser(DebugActions& actions) {
 #endif
 }
 
+void DebugUi::renderRamHexEditor(AtariSystem& sys) {
+#ifdef ENABLE_DEBUG_UI
+    if (!ram_hex_visible_) return;
+
+    ImGui::SetNextWindowPos(ImVec2(12, 470), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(660, 320), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("64 KB RAM Hex Editor", &ram_hex_visible_)) {
+        if (ImGui::Button("ZP"))    ram_view_addr_ = 0x0000;
+        ImGui::SameLine();
+        if (ImGui::Button("Stack")) ram_view_addr_ = 0x0100;
+        ImGui::SameLine();
+        if (ImGui::Button("$0200")) ram_view_addr_ = 0x0200;
+        ImGui::SameLine();
+        if (ImGui::Button("$2000")) ram_view_addr_ = 0x2000;
+        ImGui::SameLine();
+        if (ImGui::Button("$4000")) ram_view_addr_ = 0x4000;
+        ImGui::SameLine();
+        if (ImGui::Button("$A000")) ram_view_addr_ = 0xA000;
+        ImGui::SameLine();
+        if (ImGui::Button("<<")) ram_view_addr_ = static_cast<u16>(ram_view_addr_ - 0x100);
+        ImGui::SameLine();
+        if (ImGui::Button(">>")) ram_view_addr_ = static_cast<u16>(ram_view_addr_ + 0x100);
+        ImGui::SameLine();
+        int view_i = static_cast<int>(ram_view_addr_);
+        ImGui::SetNextItemWidth(76.0f);
+        if (ImGui::InputInt("Addr", &view_i, 0, 0, ImGuiInputTextFlags_CharsHexadecimal)) {
+            ram_view_addr_ = static_cast<u16>(view_i & 0xFFF0);
+        }
+
+        // Quick Poke bar
+        int edit_a = static_cast<int>(ram_edit_addr_);
+        int edit_v = static_cast<int>(ram_edit_val_);
+        ImGui::SetNextItemWidth(76.0f);
+        if (ImGui::InputInt("Poke $", &edit_a, 0, 0, ImGuiInputTextFlags_CharsHexadecimal)) {
+            ram_edit_addr_ = static_cast<u16>(edit_a & 0xFFFF);
+            ram_edit_val_ = sys.peekMemory(ram_edit_addr_);
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(54.0f);
+        if (ImGui::InputInt("Val $", &edit_v, 0, 0, ImGuiInputTextFlags_CharsHexadecimal)) {
+            ram_edit_val_ = static_cast<u8>(edit_v & 0xFF);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Write Byte")) {
+            sys.pokeMemory(ram_edit_addr_, ram_edit_val_);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("(click any byte below to select)");
+
+        ImGui::Separator();
+        ImGui::BeginChild("RamHexGrid", ImVec2(0, 0), true);
+        for (int row = 0; row < 16; ++row) {
+            u16 row_base = static_cast<u16>(ram_view_addr_ + row * 16);
+            ImGui::Text("$%04X:", row_base);
+            char ascii[17]{};
+            for (int col = 0; col < 16; ++col) {
+                u16 a = static_cast<u16>(row_base + col);
+                u8 b = sys.peekMemory(a);
+                ascii[col] = (b >= 32 && b < 127) ? static_cast<char>(b) : '.';
+
+                ImGui::SameLine(0.0f, (col == 8) ? 10.0f : 4.0f);
+                char btn[16];
+                std::snprintf(btn, sizeof(btn), "%02X##r%04X", b, a);
+                bool selected = (a == ram_edit_addr_);
+                if (selected) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.9f, 0.2f, 1.0f));
+                }
+                if (ImGui::Selectable(btn, selected, 0, ImVec2(18.0f, 0.0f))) {
+                    ram_edit_addr_ = a;
+                    ram_edit_val_ = b;
+                }
+                if (selected) ImGui::PopStyleColor();
+            }
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::TextDisabled("|%s|", ascii);
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+#else
+    (void)sys;
+#endif
+}
+
 void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps) {
 #ifdef ENABLE_DEBUG_UI
-    if (!initialized_ || (!menu_visible_ && !debug_visible_ && !browser_open_)) return;
+    if (!initialized_ || (!menu_visible_ && !debug_visible_ && !ram_hex_visible_ && !browser_open_)) return;
 
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
@@ -249,7 +344,10 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
         if (ImGui::BeginMenu("System")) {
             if (ImGui::MenuItem("Cold Reset", "F5")) actions.cold_reset = true;
             if (ImGui::MenuItem("Warm Reset")) actions.warm_reset = true;
-            if (ImGui::MenuItem(actions.paused ? "Resume" : "Pause", "F6")) actions.paused = !actions.paused;
+            if (ImGui::MenuItem(actions.paused ? "Resume" : "Pause", "F6")) {
+                if (actions.paused) sys.clearDebugTrap();
+                actions.paused = !actions.paused;
+            }
             ImGui::Separator();
             bool is_pal = (cfg.video_standard == VideoStandard::PAL);
             if (ImGui::MenuItem("PAL (49.86 Hz)", nullptr, is_pal)) {
@@ -279,10 +377,20 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
             if (ImGui::MenuItem("Stereo POKEY ($D210)", nullptr, &cfg.stereo_pokey)) {
                 actions.apply_system_config = true;
             }
+            if (ImGui::MenuItem("Covox 4-ch DAC ($D600)", nullptr, &cfg.covox_enabled)) {
+                actions.apply_system_config = true;
+            }
+            if (ImGui::MenuItem("R-Time 8 RTC ($D5B8)", nullptr, &cfg.rtime8_enabled)) {
+                actions.apply_system_config = true;
+            }
             if (ImGui::MenuItem("BASIC Enabled on Boot", nullptr, &cfg.basic_enabled)) {
                 actions.apply_system_config = true;
             }
             if (ImGui::MenuItem("Fast HLE SIO ($E459)", nullptr, &cfg.hle_sio)) {
+                actions.apply_system_config = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Mouse as Paddle 0 (POT0)", nullptr, &cfg.mouse_paddle)) {
                 actions.apply_system_config = true;
             }
             ImGui::EndMenu();
@@ -348,6 +456,7 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
 
         if (ImGui::BeginMenu("Debug")) {
             if (ImGui::MenuItem("6502 & VBXE Inspector", "F12", &debug_visible_)) {}
+            if (ImGui::MenuItem("64 KB RAM Hex Editor", nullptr, &ram_hex_visible_)) {}
             ImGui::Separator();
             if (ImGui::MenuItem("Step Instruction", "F7")) { actions.paused = true; actions.step_instruction = true; }
             if (ImGui::MenuItem("Step Scanline", "F8")) { actions.paused = true; actions.step_scanline = true; }
@@ -363,13 +472,15 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
     }
 
     renderFileBrowser(actions);
+    renderRamHexEditor(sys);
 
     if (debug_visible_) {
         // 1. CPU & Execution Control Window
         ImGui::SetNextWindowPos(ImVec2(12, 30), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(335, 430), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(345, 455), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("6502C Debugger & Control", &debug_visible_)) {
             if (ImGui::Button(actions.paused ? "Resume (F6)" : "Pause (F6)")) {
+                if (actions.paused) sys.clearDebugTrap();
                 actions.paused = !actions.paused;
             }
             ImGui::SameLine();
@@ -381,6 +492,8 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
 
             if (ImGui::Button("Cold Reset (F5)")) actions.cold_reset = true;
             ImGui::SameLine();
+            if (ImGui::Button("RAM Hex")) ram_hex_visible_ = !ram_hex_visible_;
+            ImGui::SameLine();
             if (ImGui::Button("PPM (F11)")) actions.save_screenshot = true;
 
             if (ImGui::Button("Save State (F1)")) actions.save_state = true;
@@ -389,6 +502,22 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
             ImGui::SameLine();
             if (ImGui::Button(actions.wav_recording ? "Stop WAV" : "Rec WAV")) {
                 actions.toggle_wav_rec = true;
+            }
+
+            if (sys.hasDebugTrap()) {
+                const auto tr = sys.lastDebugTrap();
+                ImGui::Separator();
+                if (tr.kind == DebugTrapKind::Breakpoint) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "TRAP: Breakpoint @ $%04X", tr.addr);
+                } else {
+                    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.25f, 1.0f), "TRAP: Watch %s @ $%04X = $%02X (PC=$%04X)",
+                                       tr.kind == DebugTrapKind::WatchpointWrite ? "WRITE" : "READ",
+                                       tr.addr, tr.value, tr.pc);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear")) {
+                    sys.clearDebugTrap();
+                }
             }
 
             ImGui::Separator();
@@ -408,26 +537,92 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
                         cpu.isHalted() ? "HALT" : (cpu.isJammed() ? "JAM" : "RUN"));
 
             ImGui::Separator();
-            ImGui::TextUnformatted("Disassembly:");
-            ImGui::BeginChild("DisasmScroll", ImVec2(0, 0), true);
-            u16 addr = cpu.pc();
-            auto peek = [&](u16 a) -> u8 { return sys.peekMemory(a); };
-            for (int i = 0; i < 16; ++i) {
-                DisasmLine dl = disassemble6502(addr, peek);
-                char bytes_str[16]{};
-                if (dl.length == 1) std::snprintf(bytes_str, sizeof(bytes_str), "%02X      ", dl.bytes[0]);
-                else if (dl.length == 2) std::snprintf(bytes_str, sizeof(bytes_str), "%02X %02X   ", dl.bytes[0], dl.bytes[1]);
-                else std::snprintf(bytes_str, sizeof(bytes_str), "%02X %02X %02X", dl.bytes[0], dl.bytes[1], dl.bytes[2]);
+            if (ImGui::BeginTabBar("CpuDebugTabs")) {
+                if (ImGui::BeginTabItem("Disassembly")) {
+                    ImGui::TextDisabled("Click line to toggle breakpoint");
+                    ImGui::BeginChild("DisasmScroll", ImVec2(0, 0), true);
+                    u16 addr = cpu.pc();
+                    auto peek = [&](u16 a) -> u8 { return sys.peekMemory(a); };
+                    for (int i = 0; i < 16; ++i) {
+                        DisasmLine dl = disassemble6502(addr, peek);
+                        char bytes_str[16]{};
+                        if (dl.length == 1) std::snprintf(bytes_str, sizeof(bytes_str), "%02X      ", dl.bytes[0]);
+                        else if (dl.length == 2) std::snprintf(bytes_str, sizeof(bytes_str), "%02X %02X   ", dl.bytes[0], dl.bytes[1]);
+                        else std::snprintf(bytes_str, sizeof(bytes_str), "%02X %02X %02X", dl.bytes[0], dl.bytes[1], dl.bytes[2]);
 
-                if (i == 0) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.2f, 1.0f), "> $%04X: %s  %s",
-                                       dl.addr, bytes_str, dl.text.c_str());
-                } else {
-                    ImGui::Text("  $%04X: %s  %s", dl.addr, bytes_str, dl.text.c_str());
+                        bool has_bp = sys.hasBreakpoint(dl.addr);
+                        char row_buf[128]{};
+                        std::snprintf(row_buf, sizeof(row_buf), "%c%c$%04X: %s  %s##d%d",
+                                      has_bp ? '*' : ' ',
+                                      (i == 0) ? '>' : ' ',
+                                      dl.addr, bytes_str, dl.text.c_str(), i);
+                        if (has_bp) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+                        } else if (i == 0) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.9f, 0.2f, 1.0f));
+                        }
+                        if (ImGui::Selectable(row_buf, false)) {
+                            sys.toggleBreakpoint(dl.addr);
+                        }
+                        if (has_bp || i == 0) ImGui::PopStyleColor();
+                        addr = static_cast<u16>(addr + dl.length);
+                    }
+                    ImGui::EndChild();
+                    ImGui::EndTabItem();
                 }
-                addr = static_cast<u16>(addr + dl.length);
+
+                if (ImGui::BeginTabItem("Break / Watch")) {
+                    ImGui::TextUnformatted("Execution Breakpoint (PC):");
+                    ImGui::SetNextItemWidth(76.0f);
+                    ImGui::InputText("##bp_addr", bp_addr_buf_, sizeof(bp_addr_buf_), ImGuiInputTextFlags_CharsHexadecimal);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Add BP")) {
+                        u16 a = 0;
+                        if (parseHex16(bp_addr_buf_, a)) sys.addBreakpoint(a);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear BPs")) sys.clearAllBreakpoints();
+
+                    auto bps = sys.listBreakpoints();
+                    for (u16 b : bps) {
+                        ImGui::Text("  BP $%04X", b);
+                        ImGui::SameLine();
+                        char del[24];
+                        std::snprintf(del, sizeof(del), "X##bp%04X", b);
+                        if (ImGui::SmallButton(del)) sys.removeBreakpoint(b);
+                    }
+
+                    ImGui::Separator();
+                    ImGui::TextUnformatted("Memory Watchpoint:");
+                    ImGui::SetNextItemWidth(76.0f);
+                    ImGui::InputText("##wp_addr", wp_addr_buf_, sizeof(wp_addr_buf_), ImGuiInputTextFlags_CharsHexadecimal);
+                    ImGui::SameLine();
+                    ImGui::Checkbox("R", &wp_on_read_);
+                    ImGui::SameLine();
+                    ImGui::Checkbox("W", &wp_on_write_);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Add WP")) {
+                        u16 a = 0;
+                        if (parseHex16(wp_addr_buf_, a) && (wp_on_read_ || wp_on_write_)) {
+                            sys.setWatchpoint(a, wp_on_read_, wp_on_write_);
+                        }
+                    }
+                    if (ImGui::SmallButton("Clear WPs")) sys.clearAllWatchpoints();
+
+                    auto wps = sys.listWatchpoints();
+                    for (const auto& [wa, wf] : wps) {
+                        ImGui::Text("  WP $%04X [%c%c]", wa,
+                                    (wf & MemoryBus::WATCH_READ) ? 'R' : '-',
+                                    (wf & MemoryBus::WATCH_WRITE) ? 'W' : '-');
+                        ImGui::SameLine();
+                        char del[24];
+                        std::snprintf(del, sizeof(del), "X##wp%04X", wa);
+                        if (ImGui::SmallButton(del)) sys.clearWatchpoint(wa);
+                    }
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
             }
-            ImGui::EndChild();
         }
         ImGui::End();
 

@@ -60,6 +60,9 @@ public:
     void setVisible(bool v) { debug_visible_ = v; }
     void toggle() { debug_visible_ = !debug_visible_; }
 
+    bool isRamHexVisible() const { return ram_hex_visible_; }
+    void setRamHexVisible(bool v) { ram_hex_visible_ = v; }
+
     bool isMenuVisible() const { return menu_visible_; }
     void setMenuVisible(bool v) { menu_visible_ = v; }
     void toggleMenu() { menu_visible_ = !menu_visible_; }
@@ -72,8 +75,20 @@ private:
     bool initialized_ = false;
     bool menu_visible_ = true;
     bool debug_visible_ = false;
+    bool ram_hex_visible_ = false;
     int selected_palette_ = 1;
     u32 vram_view_addr_ = 0x00000;
+
+    // 64 KB RAM Hex Editor state
+    u16 ram_view_addr_ = 0x2000;
+    u16 ram_edit_addr_ = 0x2000;
+    u8 ram_edit_val_ = 0x00;
+
+    // Breakpoint / Watchpoint input state
+    char bp_addr_buf_[16] = "2000";
+    char wp_addr_buf_[16] = "D640";
+    bool wp_on_read_ = false;
+    bool wp_on_write_ = true;
 
     // Cross-platform ImGui file browser state
     bool browser_open_ = false;
@@ -85,6 +100,7 @@ private:
 
     void openFileBrowser(FileActionKind kind, const char* title, std::vector<std::string> exts);
     void renderFileBrowser(DebugActions& actions);
+    void renderRamHexEditor(AtariSystem& sys);
 };
 
 } // namespace atari

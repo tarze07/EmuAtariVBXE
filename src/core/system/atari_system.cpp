@@ -8,8 +8,9 @@ AtariSystem::AtariSystem()
     : sio_(pokey_, pia_, disk_, tape_),
       antic_(bus_, gtia_),
       cpu_(bus_),
-      framebuffer_(FB_WIDTH * FB_HEIGHT, 0xFF000000u) {
-    bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_, &pokey_right_, &cart_);
+      framebuffer_(FB_WIDTH * FB_HEIGHT, 0xFF000000u),
+      breakpoints_(65536, 0) {
+    bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_, &pokey_right_, &cart_, &covox_, &rtime8_);
     pokey_.setSeroutCallback([](void* ctx, u8 byte) {
         static_cast<SioBus*>(ctx)->onSeroutByte(byte);
     }, &sio_);
@@ -93,6 +94,8 @@ void AtariSystem::reset(bool cold) {
     vbxe_.reset();
     cart_.reset();
     sio_.reset();
+    covox_.reset();
+    rtime8_.reset();
     antic_.reset();
 
     gtia_.setCartridgeRd5(cart_.rd5());
@@ -104,6 +107,8 @@ void AtariSystem::reset(bool cold) {
     pia_.write(0xD301, portb);
 
     cpu_.reset();
+    last_trap_ = DebugTrapEvent{};
+    ignore_bp_once_ = false;
     std::fill(framebuffer_.begin(), framebuffer_.end(), 0xFF000000u);
     frame_count_ = 0;
 }
@@ -118,7 +123,7 @@ double AtariSystem::targetFps() const {
 void AtariSystem::consumeStereoAudioSamples(std::vector<i16>& out_interleaved) {
     std::vector<i16> left;
     pokey_.consumeAudioSamples(left);
-    if (cfg_.stereo_pokey) {
+    if (cfg_.stereo_pokey || cfg_.covox_enabled) {
         std::vector<i16> right;
         pokey_right_.consumeAudioSamples(right);
         std::size_t n = std::min(left.size(), right.size());
@@ -247,10 +252,14 @@ bool AtariSystem::loadXexBytes(const std::vector<u8>& bytes) {
 }
 
 void AtariSystem::stepInstruction() {
+    if (hasDebugTrap()) {
+        clearDebugTrap();
+    }
     u64 start_cycles = cpu_.totalCycles();
     constexpr int kMaxTicks = 4096;
     for (int i = 0; i < kMaxTicks; ++i) {
         tickCycle();
+        if (hasDebugTrap()) break;
         if (cpu_.totalCycles() > start_cycles && cpu_.atInstructionBoundary()) {
             break;
         }
@@ -258,9 +267,13 @@ void AtariSystem::stepInstruction() {
 }
 
 void AtariSystem::stepScanline() {
+    if (hasDebugTrap()) {
+        clearDebugTrap();
+    }
     int start_line = antic_.scanline();
     for (int i = 0; i < CYCLES_PER_SCANLINE * 2; ++i) {
         tickCycle();
+        if (hasDebugTrap()) break;
         if (antic_.scanline() != start_line) {
             break;
         }
@@ -272,6 +285,61 @@ u8 AtariSystem::peekMemory(u16 addr) const {
         return 0xFF; // Avoid triggering I/O read side effects during disassembly
     }
     return bus_.baseRam()[addr];
+}
+
+void AtariSystem::pokeMemory(u16 addr, u8 val) {
+    bus_.ramByte(addr) = val;
+}
+
+void AtariSystem::addBreakpoint(u16 addr) {
+    if (breakpoints_[addr] == 0) {
+        breakpoints_[addr] = 1;
+        ++breakpoint_count_;
+    }
+}
+
+void AtariSystem::removeBreakpoint(u16 addr) {
+    if (breakpoints_[addr] != 0) {
+        breakpoints_[addr] = 0;
+        if (breakpoint_count_ > 0) --breakpoint_count_;
+    }
+}
+
+void AtariSystem::toggleBreakpoint(u16 addr) {
+    if (breakpoints_[addr] != 0) removeBreakpoint(addr);
+    else addBreakpoint(addr);
+}
+
+void AtariSystem::clearAllBreakpoints() {
+    std::fill(breakpoints_.begin(), breakpoints_.end(), 0);
+    breakpoint_count_ = 0;
+}
+
+std::vector<u16> AtariSystem::listBreakpoints() const {
+    std::vector<u16> out;
+    if (breakpoint_count_ == 0) return out;
+    for (u32 a = 0; a < 65536; ++a) {
+        if (breakpoints_[a] != 0) out.push_back(static_cast<u16>(a));
+    }
+    return out;
+}
+
+void AtariSystem::clearDebugTrap() {
+    if (last_trap_.kind == DebugTrapKind::Breakpoint) {
+        ignore_bp_once_ = true;
+    }
+    last_trap_ = DebugTrapEvent{};
+    (void)bus_.consumeWatchTrap();
+}
+
+void AtariSystem::setJoystick(int port, u8 dir_mask_active_low, bool fire) {
+    pia_.setJoystick(port, dir_mask_active_low);
+    gtia_.setTrigger(port, fire);
+}
+
+void AtariSystem::setPaddle(int idx, u8 value, bool fire) {
+    pokey_.setPot(idx, value);
+    pia_.setPaddleFire(idx, fire);
 }
 
 bool AtariSystem::saveFramebufferPpm(const std::string& path, bool crop_visible) const {
@@ -362,6 +430,16 @@ bool AtariSystem::handleHleSio() {
 }
 
 void AtariSystem::tickCycle() {
+    // Check 6502 execution breakpoint before starting a new instruction
+    if (breakpoint_count_ > 0 && cpu_.atInstructionBoundary() && breakpoints_[cpu_.pc()] != 0) {
+        if (ignore_bp_once_) {
+            ignore_bp_once_ = false;
+        } else {
+            last_trap_ = DebugTrapEvent{DebugTrapKind::Breakpoint, cpu_.pc(), peekMemory(cpu_.pc()), cpu_.pc()};
+            return;
+        }
+    }
+
     const int cur_scanline = antic_.scanline();
     const int cur_cycle = antic_.cycle();
 
@@ -386,12 +464,18 @@ void AtariSystem::tickCycle() {
 
     if (!halt_cpu && !handleHleSio()) {
         cpu_.tickCycle();
+        if (bus_.hasWatchTrap()) {
+            last_trap_ = bus_.consumeWatchTrap();
+            last_trap_.pc = cpu_.pc();
+        }
     }
 
     const bool spk = gtia_.speakerBit();
-    pokey_.tickCycle(spk);
-    if (cfg_.stereo_pokey) {
-        pokey_right_.tickCycle(spk);
+    const float covox_l = cfg_.covox_enabled ? covox_.leftSample() : 0.0f;
+    const float covox_r = cfg_.covox_enabled ? covox_.rightSample() : 0.0f;
+    pokey_.tickCycle(spk, covox_l);
+    if (cfg_.stereo_pokey || cfg_.covox_enabled) {
+        pokey_right_.tickCycle(spk, covox_r);
     }
     sio_.tickCycle();
     vbxe_.tickCpuCycle();
@@ -416,6 +500,9 @@ void AtariSystem::runFrame() {
     antic_.clearFrameCompleted();
     while (!antic_.frameCompleted()) {
         tickCycle();
+        if (hasDebugTrap()) {
+            return;
+        }
     }
     ++frame_count_;
 }
@@ -423,6 +510,9 @@ void AtariSystem::runFrame() {
 void AtariSystem::runCycles(u64 cycles) {
     for (u64 i = 0; i < cycles; ++i) {
         tickCycle();
+        if (hasDebugTrap()) {
+            return;
+        }
     }
 }
 

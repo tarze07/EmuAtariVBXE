@@ -35,6 +35,9 @@ void printUsage(const char* prog) {
         << "  --ntsc                  NTSC video standard (59.92 Hz)\n"
         << "  --stereo                Enable Stereo POKEY ($D210-$D21F right channel)\n"
         << "  --no-hle-sio            Disable HLE SIO ($E459), use hardware 19200 baud SIO only\n"
+        << "  --no-covox              Disable 4-channel stereo Covox DAC ($D600-$D603)\n"
+        << "  --no-rtime8             Disable R-Time 8 RTC ($D5B8-$D5BF)\n"
+        << "  --mouse-paddle          Map host mouse X + LMB to Paddle 0 (POT0)\n"
         << "  --vbxe-ver <1.24|1.26>  VBXE FX core revision (default: 1.26)\n"
         << "  --vbxe-base <d640|d740> VBXE register base address (default: d640)\n"
         << "  --rambo                 Enable VBXE RAMBO A-core (256 KB shared VRAM)\n"
@@ -49,7 +52,9 @@ void printUsage(const char* prog) {
         << "  --dump-wav <file>       Record 16-bit 44.1 kHz stereo POKEY audio to WAV\n"
         << "  --help                  Show this help message\n\n"
         << "Controls:\n"
-        << "  Arrow keys / Gamepad    Joystick 0 + Fire (R-Ctrl or Gamepad A/B)\n"
+        << "  Arrows + R-Ctrl / Pad 1 Joystick 0 + Fire\n"
+        << "  Numpad 8/2/4/6 + 0 / P2 Joystick 1 + Fire\n"
+        << "  Mouse X + LMB           Paddle 0 (when Mouse as Paddle 0 enabled)\n"
         << "  Alt+Enter / Alt+M       Toggle Fullscreen / Toggle Menu Bar\n"
         << "  F1 / F10                Quick Save / Quick Load state (.avxs)\n"
         << "  F2 / F3 / F4            START / SELECT / OPTION\n"
@@ -124,15 +129,21 @@ atari::u8 sdlToAtariScancode(SDL_Keycode key) {
     }
 }
 
-SDL_GameController* openFirstGamepad() {
-    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+void refreshGamepads(std::array<SDL_GameController*, 2>& pads) {
+    for (auto*& p : pads) {
+        if (p) {
+            SDL_GameControllerClose(p);
+            p = nullptr;
+        }
+    }
+    int slot = 0;
+    for (int i = 0; i < SDL_NumJoysticks() && slot < 2; ++i) {
         if (SDL_IsGameController(i)) {
             if (SDL_GameController* gc = SDL_GameControllerOpen(i)) {
-                return gc;
+                pads[slot++] = gc;
             }
         }
     }
-    return nullptr;
 }
 
 std::string buildWindowTitle(const atari::SystemConfig& cfg) {
@@ -224,6 +235,12 @@ int main(int argc, char* argv[]) {
             cfg.stereo_pokey = true;
         } else if (arg == "--no-hle-sio") {
             cfg.hle_sio = false;
+        } else if (arg == "--no-covox") {
+            cfg.covox_enabled = false;
+        } else if (arg == "--no-rtime8") {
+            cfg.rtime8_enabled = false;
+        } else if (arg == "--mouse-paddle") {
+            cfg.mouse_paddle = true;
         } else if (arg == "--vbxe-ver") {
             std::string v = needVal(arg);
             if (v == "1.24") cfg.vbxe_version = atari::VbxeVersion::FX_1_24;
@@ -338,7 +355,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    SDL_GameController* gamepad = openFirstGamepad();
+    std::array<SDL_GameController*, 2> gamepads{nullptr, nullptr};
+    refreshGamepads(gamepads);
 
     constexpr int kCropX = 48;
     constexpr int kCropW = 672;
@@ -360,7 +378,7 @@ int main(int argc, char* argv[]) {
     );
     if (!window) {
         std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
-        if (gamepad) SDL_GameControllerClose(gamepad);
+        for (auto* p : gamepads) if (p) SDL_GameControllerClose(p);
         SDL_Quit();
         return 1;
     }
@@ -417,11 +435,8 @@ int main(int argc, char* argv[]) {
             debug_ui.processEvent(ev);
             if (ev.type == SDL_QUIT) {
                 running = false;
-            } else if (ev.type == SDL_CONTROLLERDEVICEADDED && !gamepad) {
-                gamepad = openFirstGamepad();
-            } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && gamepad) {
-                SDL_GameControllerClose(gamepad);
-                gamepad = openFirstGamepad();
+            } else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_CONTROLLERDEVICEREMOVED) {
+                refreshGamepads(gamepads);
             } else if (ev.type == SDL_KEYDOWN) {
                 SDL_Keycode sym = ev.key.keysym.sym;
                 bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
@@ -441,6 +456,7 @@ int main(int argc, char* argv[]) {
                 } else if (sym == SDLK_F5) {
                     dbg_actions.cold_reset = true;
                 } else if (sym == SDLK_F6) {
+                    if (dbg_actions.paused) sys.clearDebugTrap();
                     dbg_actions.paused = !dbg_actions.paused;
                 } else if (sym == SDLK_F7) {
                     dbg_actions.paused = true;
@@ -583,6 +599,7 @@ int main(int argc, char* argv[]) {
             bool select_btn = ks[SDL_SCANCODE_F3] != 0;
             bool option_btn = ks[SDL_SCANCODE_F4] != 0;
 
+            // Joystick 0: Arrow keys + Right Ctrl (+ Gamepad 0)
             atari::u8 joy0 = 0x0F;
             if (ks[SDL_SCANCODE_UP])    joy0 &= ~0x01;
             if (ks[SDL_SCANCODE_DOWN])  joy0 &= ~0x02;
@@ -590,35 +607,60 @@ int main(int argc, char* argv[]) {
             if (ks[SDL_SCANCODE_RIGHT]) joy0 &= ~0x08;
             bool fire0 = ks[SDL_SCANCODE_RCTRL] != 0;
 
-            if (gamepad) {
+            // Joystick 1: Numpad 8/2/4/6 + Numpad 0 (+ Gamepad 1)
+            atari::u8 joy1 = 0x0F;
+            if (ks[SDL_SCANCODE_KP_8]) joy1 &= ~0x01;
+            if (ks[SDL_SCANCODE_KP_2]) joy1 &= ~0x02;
+            if (ks[SDL_SCANCODE_KP_4]) joy1 &= ~0x04;
+            if (ks[SDL_SCANCODE_KP_6]) joy1 &= ~0x08;
+            bool fire1 = ks[SDL_SCANCODE_KP_0] != 0;
+
+            auto readGamepad = [&](SDL_GameController* gp, atari::u8& joy, bool& fire, bool map_console) {
+                if (!gp) return;
                 constexpr int kDeadzone = 10000;
-                int ax = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX);
-                int ay = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTY);
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -kDeadzone)
-                    joy0 &= ~0x01;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > kDeadzone)
-                    joy0 &= ~0x02;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -kDeadzone)
-                    joy0 &= ~0x04;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > kDeadzone)
-                    joy0 &= ~0x08;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_A) ||
-                    SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_B))
-                    fire0 = true;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_START))
-                    start_btn = true;
-                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_BACK))
-                    select_btn = true;
-            }
+                int ax = SDL_GameControllerGetAxis(gp, SDL_CONTROLLER_AXIS_LEFTX);
+                int ay = SDL_GameControllerGetAxis(gp, SDL_CONTROLLER_AXIS_LEFTY);
+                if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -kDeadzone)
+                    joy &= ~0x01;
+                if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > kDeadzone)
+                    joy &= ~0x02;
+                if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -kDeadzone)
+                    joy &= ~0x04;
+                if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > kDeadzone)
+                    joy &= ~0x08;
+                if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_A) ||
+                    SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_B))
+                    fire = true;
+                if (map_console) {
+                    if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_START)) start_btn = true;
+                    if (SDL_GameControllerGetButton(gp, SDL_CONTROLLER_BUTTON_BACK))  select_btn = true;
+                }
+            };
+            readGamepad(gamepads[0], joy0, fire0, true);
+            readGamepad(gamepads[1], joy1, fire1, false);
 
             sys.gtia().setConsoleKeys(start_btn, select_btn, option_btn);
-            sys.pia().setJoystick(0, joy0);
-            sys.gtia().setTrigger(0, fire0);
+            sys.setJoystick(0, joy0, fire0);
+            sys.setJoystick(1, joy1, fire1);
+        }
+
+        // Optional Mouse -> Paddle 0 (POT0 + Paddle 0 fire on PORTA bit 2)
+        if (sys.config().mouse_paddle && !debug_ui.wantsMouse()) {
+            int mx = 0, my = 0, ww = 1, wh = 1;
+            Uint32 mbtn = SDL_GetMouseState(&mx, &my);
+            SDL_GetWindowSize(window, &ww, &wh);
+            int clamped_x = std::clamp(mx, 0, std::max(ww - 1, 1));
+            atari::u8 pot0 = static_cast<atari::u8>(228 - (clamped_x * 228) / std::max(ww - 1, 1));
+            bool pfire0 = (mbtn & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
+            sys.setPaddle(0, pot0, pfire0);
+        } else {
+            sys.pia().setPaddleFire(0, false);
         }
 
         if (!dbg_actions.paused) {
             sys.runFrame();
         } else if (dbg_actions.step_frame) {
+            sys.clearDebugTrap();
             sys.runFrame();
             dbg_actions.step_frame = false;
         } else if (dbg_actions.step_scanline) {
@@ -627,6 +669,23 @@ int main(int argc, char* argv[]) {
         } else if (dbg_actions.step_instruction) {
             sys.stepInstruction();
             dbg_actions.step_instruction = false;
+        }
+
+        // Auto-pause and surface debugger when a 6502 breakpoint or memory watchpoint fires
+        if (sys.hasDebugTrap() && !dbg_actions.paused) {
+            dbg_actions.paused = true;
+            debug_ui.setVisible(true);
+            debug_ui.setMenuVisible(true);
+            const auto tr = sys.lastDebugTrap();
+            char msg[96];
+            if (tr.kind == atari::DebugTrapKind::Breakpoint) {
+                std::snprintf(msg, sizeof(msg), "BP hit @ $%04X", tr.addr);
+            } else {
+                std::snprintf(msg, sizeof(msg), "WP %s @ $%04X = $%02X",
+                              tr.kind == atari::DebugTrapKind::WatchpointWrite ? "W" : "R",
+                              tr.addr, tr.value);
+            }
+            dbg_actions.status_message = msg;
         }
 
         audio_samples.clear();
@@ -688,7 +747,7 @@ int main(int argc, char* argv[]) {
     wav_rec.close();
     debug_ui.shutdown();
     if (scanline_tex) SDL_DestroyTexture(scanline_tex);
-    if (gamepad) SDL_GameControllerClose(gamepad);
+    for (auto* p : gamepads) if (p) SDL_GameControllerClose(p);
     if (audio_dev != 0) SDL_CloseAudioDevice(audio_dev);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);

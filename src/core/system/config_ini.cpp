@@ -66,6 +66,12 @@ bool loadConfigIni(const std::string& path, SystemConfig& cfg) {
             cfg.stereo_pokey = parseBool(val);
         } else if (key == "hle_sio") {
             cfg.hle_sio = parseBool(val);
+        } else if (key == "covox_enabled") {
+            cfg.covox_enabled = parseBool(val);
+        } else if (key == "rtime8_enabled") {
+            cfg.rtime8_enabled = parseBool(val);
+        } else if (key == "mouse_paddle") {
+            cfg.mouse_paddle = parseBool(val);
         } else if (key == "scale") {
             try { cfg.scale = std::clamp(std::stoi(val), 1, 4); } catch (...) {}
         } else if (key == "fullscreen") {
@@ -105,7 +111,10 @@ bool saveConfigIni(const std::string& path, const SystemConfig& cfg) {
     f << "memory_config = " << memStr(cfg.memory_config) << "\n";
     f << "basic_enabled = " << (cfg.basic_enabled ? "true" : "false") << "\n";
     f << "stereo_pokey = " << (cfg.stereo_pokey ? "true" : "false") << "\n";
-    f << "hle_sio = " << (cfg.hle_sio ? "true" : "false") << "\n\n";
+    f << "hle_sio = " << (cfg.hle_sio ? "true" : "false") << "\n";
+    f << "covox_enabled = " << (cfg.covox_enabled ? "true" : "false") << "\n";
+    f << "rtime8_enabled = " << (cfg.rtime8_enabled ? "true" : "false") << "\n";
+    f << "mouse_paddle = " << (cfg.mouse_paddle ? "true" : "false") << "\n\n";
 
     f << "[vbxe]\n";
     f << "vbxe_enabled = " << (cfg.vbxe_enabled ? "true" : "false") << "\n";
