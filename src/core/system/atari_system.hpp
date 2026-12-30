@@ -43,6 +43,12 @@ public:
     bool loadBasicRom(const std::string& path);
     bool saveFramebufferPpm(const std::string& path, bool crop_visible = true) const;
 
+    // Cycle-exact binary Save States (.avxs)
+    void saveStateToBytes(std::vector<u8>& out) const;
+    bool loadStateFromBytes(const std::vector<u8>& bytes);
+    bool saveStateFile(const std::string& path) const;
+    bool loadStateFile(const std::string& path);
+
     // Install a self-contained 6502 + VBXE FX demo into RAM (used when no OS/XEX supplied)
     void installBuiltInVbxeDemo();
 

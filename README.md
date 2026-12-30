@@ -13,12 +13,13 @@ Natywny emulator **Atari XL/XE** z pełną, sprzętowo zgodną emulacją karty *
   * Silnik **XDL** (tryby Overlay: tekstowy 80-kolumnowy, `LR 160 px`, `SR 320 px`, `HR 640 px`, szerokości Narrow/Normal/Wide, `OVSCRL`) oraz **Attribute Map** (`8×1..32×32`, nadpisania PF0–PF2, palety, `CATT`, `P0..P3`).
   * Mikser wideo GTIA + VBXE (`XCOLOR`, `NO_TRANS`, `TRANS15`, `OV_PRI`, `P0..P3`, sprzętowe kolizje `COLDETECT`/`COLMASK`).
   * **Blitter VBXE** (21-bajtowe bloki BCB, wszystkie 7 trybów `0..6` w tym 4-bitowy HR, maski `AND`/`XOR`, kolizje blittera, `ZOOM 1x..8x`, wzorce `PATTERN`, łańcuchy BCB, arbitraż 14 MHz i przerwania `IRQ`).
-* **Media i eksport:** ładowanie ROM-ów Atari XL/XE OS i BASIC (w tym otwartego **AltirraOS**), plików binarnych `.XEX` (z pełną obsługą wielosegmentowego `INITAD` `$02E2` i `RUNAD` `$02E0`), obrazów dyskietek `.ATR` (HLE SIO), kartridży `.CAR` / `.ROM` (`8K`, `16K`, `Williams 64K`, `XEGS 32–128K`, `Atarimax 128K/1MB`, `SIC! 128–512K`) oraz zrzutów ekranu `.PPM` (`F11` / `--dump-ppm`).
-* **Wbudowany debugger live (Dear ImGui, `F12`):**
-  * Sterowanie wykonaniem: Pauza/Wznów (`F6`), Krok instrukcji (`F7`), Krok skanlinii (`F8`), Krok ramki (`F9`), Reset (`F5`).
+* **Media, stany i eksport:** ładowanie ROM-ów Atari XL/XE OS i BASIC (w tym otwartego **AltirraOS**), plików binarnych `.XEX` (z pełną obsługą wielosegmentowego `INITAD` `$02E2` i `RUNAD` `$02E0`), obrazów dyskietek `.ATR` (HLE SIO), kartridży `.CAR` / `.ROM` (`8K`, `16K`, `Williams 64K`, `XEGS 32–128K`, `Atarimax 128K/1MB`, `SIC! 128–512K`), deterministyczny zapis/odczyt stanów `.avxs` (`F1`/`F10`, `--save-state`/`--load-state`), nagrywanie audio `.WAV` 16-bit 44.1 kHz stereo (`--dump-wav` / przycisk w UI) oraz zrzuty ekranu `.PPM` (`F11` / `--dump-ppm`).
+* **Sterowanie i debugger live (Dear ImGui, `F12`):**
+  * Obsługa klawiatury Atari, joysticka oraz padów USB/Bluetooth (`SDL_GameController`).
+  * Sterowanie wykonaniem: Pauza/Wznów (`F6`), Krok instrukcji (`F7`), Krok skanlinii (`F8`), Krok ramki (`F9`), Reset (`F5`), Quick Save/Load (`F1`/`F10`).
   * Rejestry **6502C** + pełny 256-opkodowy disassembler.
   * **VBXE FX Inspector:** rejestry, aktywne mapowanie **MEMAC A/B**, dekoder listy **XDL**, dekoder łańcucha **Blitter BCB**, wizualny podgląd `4 × 256` palet oraz podgląd hex `512 KB` VRAM.
-* **Weryfikacja i CI:** zestaw **22 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test**) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
+* **Weryfikacja i CI:** zestaw **24 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test** oraz deterministyczny test cyklowy Save State) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Budowanie (Linux / macOS / Windows)
 
@@ -45,6 +46,6 @@ ctest --test-dir build --output-on-failure
 # Tryb FX 1.24 pod $D740 z RAMBO A-core i dyskietką .ATR
 ./build/emu_atari_vbxe --os atarixl.rom --atr disk.atr --vbxe-ver 1.24 --vbxe-base d740 --rambo
 
-# Test wydajności, determinizmu i zrzutu klatki w trybie headless
-./build/emu_atari_vbxe --headless 60 --dump-ppm frame.ppm
+# Test wydajności, zapisu stanu, WAV i zrzutu klatki w trybie headless
+./build/emu_atari_vbxe --headless 60 --dump-ppm frame.ppm --dump-wav audio.wav --save-state state.avxs
 ```

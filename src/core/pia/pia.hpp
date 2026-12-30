@@ -20,6 +20,9 @@ public:
     // Input state (active low bits: 0=up, 1=down, 2=left, 3=right)
     void setJoystick(int port, u8 dir_mask_active_low);
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     u8 ora_ = 0xFF;
     u8 orb_ = 0xFF;

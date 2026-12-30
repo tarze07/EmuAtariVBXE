@@ -286,3 +286,66 @@ TEST(AtariHardwareTest, StereoPokeyIndependentLeftAndRightChannels) {
     EXPECT_FALSE(left_any);
     EXPECT_TRUE(right_any);
 }
+
+#include "core/media/wav_writer.hpp"
+#include <cstdio>
+
+TEST(AtariHardwareTest, DeterministicSaveStateRoundTrip) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = true;
+    cfg.stereo_pokey = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Run 8 frames (built-in VBXE + 6502 demo + POKEY), then snapshot mid-run
+    for (int f = 0; f < 8; ++f) sys.runFrame();
+    sys.runCycles(1234); // Snapshot mid-scanline / mid-instruction!
+
+    std::vector<u8> state;
+    sys.saveStateToBytes(state);
+    EXPECT_GT(state.size(), 580000u);
+
+    // Continue running 6 frames and capture exact cycle count + framebuffer + VBXE palette
+    for (int f = 0; f < 6; ++f) sys.runFrame();
+    const u64 expected_cycles = sys.cpu().totalCycles();
+    const u16 expected_pc = sys.cpu().pc();
+    const auto expected_fb = sys.framebuffer();
+    const u32 expected_pal = sys.vbxe().paletteColor(1, 14);
+
+    // Corrupt system by advancing further and mutating memory, then restore snapshot
+    for (int f = 0; f < 4; ++f) sys.runFrame();
+    sys.bus().ramByte(0x2000) = 0x00;
+    sys.vbxe().writeVram(0x1000, 0x00);
+
+    ASSERT_TRUE(sys.loadStateFromBytes(state));
+    for (int f = 0; f < 6; ++f) sys.runFrame();
+
+    EXPECT_EQ(sys.cpu().totalCycles(), expected_cycles);
+    EXPECT_EQ(sys.cpu().pc(), expected_pc);
+    EXPECT_EQ(sys.vbxe().paletteColor(1, 14), expected_pal);
+    EXPECT_EQ(sys.framebuffer(), expected_fb);
+}
+
+TEST(AtariHardwareTest, WavWriterProducesValidRiffWaveHeader) {
+    const std::string tmp_path = "/tmp/emu_atari_vbxe_test.wav";
+    WavWriter wav;
+    ASSERT_TRUE(wav.open(tmp_path, 44100, 2));
+    std::vector<i16> samples = { 1000, -1000, 2000, -2000, 3000, -3000 };
+    wav.writeSamples(samples);
+    wav.close();
+
+    std::vector<u8> bytes;
+    ASSERT_TRUE(readBinaryFile(tmp_path, bytes));
+    std::remove(tmp_path.c_str());
+
+    ASSERT_EQ(bytes.size(), 44u + samples.size() * sizeof(i16));
+    EXPECT_EQ(bytes[0], 'R'); EXPECT_EQ(bytes[1], 'I');
+    EXPECT_EQ(bytes[2], 'F'); EXPECT_EQ(bytes[3], 'F');
+    EXPECT_EQ(bytes[8], 'W'); EXPECT_EQ(bytes[9], 'A');
+    EXPECT_EQ(bytes[10], 'V'); EXPECT_EQ(bytes[11], 'E');
+    EXPECT_EQ(bytes[36], 'd'); EXPECT_EQ(bytes[37], 'a');
+    EXPECT_EQ(bytes[38], 't'); EXPECT_EQ(bytes[39], 'a');
+    u32 data_sz = static_cast<u32>(bytes[40]) | (static_cast<u32>(bytes[41]) << 8) |
+                  (static_cast<u32>(bytes[42]) << 16) | (static_cast<u32>(bytes[43]) << 24);
+    EXPECT_EQ(data_sz, samples.size() * sizeof(i16));
+}

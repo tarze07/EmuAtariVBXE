@@ -67,6 +67,9 @@ public:
     void setSP(u8 v) { sp_ = v; }
     void setP(u8 v) { p_ = (v | FLAG_U) & ~FLAG_B; }
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     enum class State : u8 {
         RESET_SEQ,

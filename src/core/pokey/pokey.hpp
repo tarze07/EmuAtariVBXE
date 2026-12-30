@@ -35,6 +35,9 @@ public:
     // Audio buffer retrieval (16-bit signed mono PCM samples)
     void consumeAudioSamples(std::vector<i16>& out);
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     struct Channel {
         u8 audf = 0;

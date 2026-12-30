@@ -86,7 +86,15 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
 
         if (ImGui::Button("Cold Reset (F5)")) actions.cold_reset = true;
         ImGui::SameLine();
-        if (ImGui::Button("Save PPM (F11)")) actions.save_screenshot = true;
+        if (ImGui::Button("PPM (F11)")) actions.save_screenshot = true;
+
+        if (ImGui::Button("Save State (F1)")) actions.save_state = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Load State (F10)")) actions.load_state = true;
+        ImGui::SameLine();
+        if (ImGui::Button(actions.wav_recording ? "Stop WAV" : "Rec WAV")) {
+            actions.toggle_wav_rec = true;
+        }
 
         ImGui::Separator();
         const auto& cpu = sys.cpu();

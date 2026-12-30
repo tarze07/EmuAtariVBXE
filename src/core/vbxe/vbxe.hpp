@@ -89,6 +89,9 @@ public:
         };
     }
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     struct XdlState {
         bool xdl_active = false;

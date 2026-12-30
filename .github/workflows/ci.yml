@@ -27,11 +27,12 @@ jobs:
       - name: Run unit & Klaus Dormann 6502 functional tests
         run: ctest --test-dir build --output-on-failure
 
-      - name: Headless emulator smoke test (PAL FX 1.26, NTSC FX 1.24 RAMBO + Stereo)
+      - name: Headless emulator smoke test (PAL FX 1.26, NTSC FX 1.24 RAMBO + Stereo + SaveState + WAV)
         run: |
-          ./build/emu_atari_vbxe --headless 15 --dump-ppm /tmp/frame_pal.ppm
+          ./build/emu_atari_vbxe --headless 10 --dump-ppm /tmp/frame_pal.ppm --dump-wav /tmp/audio.wav --save-state /tmp/test.avxs
+          ./build/emu_atari_vbxe --headless 5 --load-state /tmp/test.avxs
           ./build/emu_atari_vbxe --headless 15 --ntsc --vbxe-ver 1.24 --vbxe-base d740 --rambo --stereo
-          test -s /tmp/frame_pal.ppm
+          test -s /tmp/frame_pal.ppm && test -s /tmp/audio.wav && test -s /tmp/test.avxs
 
       - name: Verify headless/minimal build (-DENABLE_DEBUG_UI=OFF)
         run: |

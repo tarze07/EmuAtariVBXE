@@ -12,6 +12,10 @@ struct DebugActions {
     bool step_frame = false;
     bool cold_reset = false;
     bool save_screenshot = false;
+    bool save_state = false;
+    bool load_state = false;
+    bool toggle_wav_rec = false;
+    bool wav_recording = false;
 };
 
 class DebugUi {

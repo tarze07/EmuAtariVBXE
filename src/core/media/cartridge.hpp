@@ -47,6 +47,9 @@ public:
     u8 readCctl(u16 addr);
     void writeCctl(u16 addr, u8 val);
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     Type type_ = Type::None;
     std::vector<u8> rom_;

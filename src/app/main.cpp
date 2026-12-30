@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 #include "core/system/atari_system.hpp"
+#include "core/media/wav_writer.hpp"
 #include "app/debug_ui.hpp"
 
 namespace {
@@ -21,6 +22,8 @@ void printUsage(const char* prog) {
         << "  --xex <file>            Load Atari .XEX executable\n"
         << "  --atr <file>            Mount Atari .ATR disk image (D1:)\n"
         << "  --cart <file>           Insert Atari .CAR or 8KB/16KB .ROM cartridge\n"
+        << "  --load-state <file>     Restore saved emulator state (.avxs) on startup\n"
+        << "  --save-state <file>     Save state (.avxs) after --headless run (or F1 path)\n"
         << "  --pal                   PAL video standard (default, 49.86 Hz)\n"
         << "  --ntsc                  NTSC video standard (59.92 Hz)\n"
         << "  --stereo                Enable Stereo POKEY ($D210-$D21F right channel)\n"
@@ -32,10 +35,12 @@ void printUsage(const char* prog) {
         << "  --scale <1..4>          Window scale factor (default: 2)\n"
         << "  --debug                 Open with live 6502/VBXE debugger overlay visible\n"
         << "  --headless <frames>     Run N frames headless and print framebuffer hash\n"
-        << "  --dump-ppm <file>       Save final framebuffer as PPM image (works with --headless)\n"
+        << "  --dump-ppm <file>       Save final framebuffer as PPM image\n"
+        << "  --dump-wav <file>       Record 16-bit 44.1 kHz stereo POKEY audio to WAV\n"
         << "  --help                  Show this help message\n\n"
         << "Controls:\n"
-        << "  Arrow keys + R-Ctrl     Joystick 0 + Fire\n"
+        << "  Arrow keys / Gamepad    Joystick 0 + Fire (R-Ctrl or Gamepad A/B)\n"
+        << "  F1 / F10                Quick Save / Quick Load state (.avxs)\n"
         << "  F2 / F3 / F4            START / SELECT / OPTION\n"
         << "  F5                      Cold Reset\n"
         << "  F6 / F7 / F8 / F9       Pause / Step Op / Step Line / Step Frame\n"
@@ -108,6 +113,17 @@ atari::u8 sdlToAtariScancode(SDL_Keycode key) {
     }
 }
 
+SDL_GameController* openFirstGamepad() {
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (SDL_IsGameController(i)) {
+            if (SDL_GameController* gc = SDL_GameControllerOpen(i)) {
+                return gc;
+            }
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -116,6 +132,10 @@ int main(int argc, char* argv[]) {
     int headless_frames = 0;
     bool start_debug = false;
     std::string dump_ppm_path;
+    std::string dump_wav_path;
+    std::string load_state_path;
+    std::string save_state_path = "quicksave.avxs";
+    bool explicit_save_state = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -140,6 +160,11 @@ int main(int argc, char* argv[]) {
             cfg.atr_path = needVal(arg);
         } else if (arg == "--cart") {
             cfg.cart_path = needVal(arg);
+        } else if (arg == "--load-state") {
+            load_state_path = needVal(arg);
+        } else if (arg == "--save-state") {
+            save_state_path = needVal(arg);
+            explicit_save_state = true;
         } else if (arg == "--pal") {
             cfg.video_standard = atari::VideoStandard::PAL;
         } else if (arg == "--ntsc") {
@@ -177,6 +202,8 @@ int main(int argc, char* argv[]) {
             headless_frames = std::max(1, std::stoi(needVal(arg)));
         } else if (arg == "--dump-ppm") {
             dump_ppm_path = needVal(arg);
+        } else if (arg == "--dump-wav") {
+            dump_wav_path = needVal(arg);
         } else {
             std::cerr << "Unknown argument: " << arg << "\n";
             printUsage(argv[0]);
@@ -191,12 +218,36 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    if (!load_state_path.empty()) {
+        if (!sys.loadStateFile(load_state_path)) {
+            std::cerr << "Failed to load state file: " << load_state_path << "\n";
+            return 1;
+        }
+    }
+
     if (headless_frames > 0) {
+        atari::WavWriter wav;
+        if (!dump_wav_path.empty() && !wav.open(dump_wav_path, 44100, 2)) {
+            std::cerr << "Failed to open WAV output: " << dump_wav_path << "\n";
+            return 1;
+        }
+
+        std::vector<atari::i16> stereo_buf;
         auto t0 = std::chrono::steady_clock::now();
         for (int f = 0; f < headless_frames; ++f) {
             sys.runFrame();
+            if (wav.isOpen()) {
+                stereo_buf.clear();
+                sys.consumeStereoAudioSamples(stereo_buf);
+                wav.writeSamples(stereo_buf);
+            }
         }
         auto t1 = std::chrono::steady_clock::now();
+        if (wav.isOpen()) {
+            wav.close();
+            std::cout << "Saved stereo WAV to: " << dump_wav_path << "\n";
+        }
+
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         const auto& fb = sys.framebuffer();
         atari::u32 hash = fnv1aHash(fb.data(), fb.size());
@@ -204,6 +255,7 @@ int main(int argc, char* argv[]) {
                   << ms << " ms (" << (headless_frames * 1000.0 / std::max(ms, 0.001)) << " FPS)\n"
                   << "CPU cycles: " << sys.cpu().totalCycles()
                   << " | Framebuffer FNV1a: 0x" << std::hex << hash << std::dec << "\n";
+
         if (!dump_ppm_path.empty()) {
             if (sys.saveFramebufferPpm(dump_ppm_path)) {
                 std::cout << "Saved PPM frame to: " << dump_ppm_path << "\n";
@@ -212,13 +264,23 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
         }
+        if (explicit_save_state) {
+            if (sys.saveStateFile(save_state_path)) {
+                std::cout << "Saved state to: " << save_state_path << "\n";
+            } else {
+                std::cerr << "Failed to save state to: " << save_state_path << "\n";
+                return 1;
+            }
+        }
         return 0;
     }
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
         std::cerr << "SDL_Init failed: " << SDL_GetError() << "\n";
         return 1;
     }
+
+    SDL_GameController* gamepad = openFirstGamepad();
 
     constexpr int kCropX = 48;
     constexpr int kCropW = 672;
@@ -232,6 +294,7 @@ int main(int argc, char* argv[]) {
         title += (cfg.vbxe_version == atari::VbxeVersion::FX_1_26) ? " + VBXE FX 1.26" : " + VBXE FX 1.24";
         if (cfg.vbxe_rambo_core) title += " (RAMBO)";
     }
+    if (cfg.stereo_pokey) title += " [Stereo]";
 
     SDL_Window* window = SDL_CreateWindow(
         title.c_str(),
@@ -241,6 +304,7 @@ int main(int argc, char* argv[]) {
     );
     if (!window) {
         std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
+        if (gamepad) SDL_GameControllerClose(gamepad);
         SDL_Quit();
         return 1;
     }
@@ -262,6 +326,13 @@ int main(int argc, char* argv[]) {
     debug_ui.init(window, renderer);
     debug_ui.setVisible(start_debug);
     atari::DebugActions dbg_actions{};
+
+    atari::WavWriter wav_rec;
+    if (!dump_wav_path.empty()) {
+        if (wav_rec.open(dump_wav_path, 44100, 2)) {
+            dbg_actions.wav_recording = true;
+        }
+    }
 
     SDL_AudioSpec want{}, have{};
     want.freq = 44100;
@@ -286,10 +357,19 @@ int main(int argc, char* argv[]) {
             debug_ui.processEvent(ev);
             if (ev.type == SDL_QUIT) {
                 running = false;
+            } else if (ev.type == SDL_CONTROLLERDEVICEADDED && !gamepad) {
+                gamepad = openFirstGamepad();
+            } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && gamepad) {
+                SDL_GameControllerClose(gamepad);
+                gamepad = openFirstGamepad();
             } else if (ev.type == SDL_KEYDOWN) {
                 SDL_Keycode sym = ev.key.keysym.sym;
                 if (sym == SDLK_ESCAPE) {
                     running = false;
+                } else if (sym == SDLK_F1) {
+                    dbg_actions.save_state = true;
+                } else if (sym == SDLK_F10) {
+                    dbg_actions.load_state = true;
                 } else if (sym == SDLK_F12) {
                     debug_ui.toggle();
                 } else if (sym == SDLK_F5) {
@@ -324,6 +404,24 @@ int main(int argc, char* argv[]) {
             sys.reset(true);
             dbg_actions.cold_reset = false;
         }
+        if (dbg_actions.save_state) {
+            sys.saveStateFile(save_state_path);
+            dbg_actions.save_state = false;
+        }
+        if (dbg_actions.load_state) {
+            sys.loadStateFile(save_state_path);
+            dbg_actions.load_state = false;
+        }
+        if (dbg_actions.toggle_wav_rec) {
+            if (wav_rec.isOpen()) {
+                wav_rec.close();
+                dbg_actions.wav_recording = false;
+            } else {
+                const std::string wp = dump_wav_path.empty() ? "recording.wav" : dump_wav_path;
+                dbg_actions.wav_recording = wav_rec.open(wp, 44100, 2);
+            }
+            dbg_actions.toggle_wav_rec = false;
+        }
         if (dbg_actions.save_screenshot) {
             const std::string out_path = dump_ppm_path.empty() ? "screenshot.ppm" : dump_ppm_path;
             sys.saveFramebufferPpm(out_path);
@@ -332,16 +430,42 @@ int main(int argc, char* argv[]) {
 
         if (!debug_ui.wantsKeyboard()) {
             const Uint8* ks = SDL_GetKeyboardState(nullptr);
-            sys.gtia().setConsoleKeys(ks[SDL_SCANCODE_F2] != 0,
-                                      ks[SDL_SCANCODE_F3] != 0,
-                                      ks[SDL_SCANCODE_F4] != 0);
+            bool start_btn  = ks[SDL_SCANCODE_F2] != 0;
+            bool select_btn = ks[SDL_SCANCODE_F3] != 0;
+            bool option_btn = ks[SDL_SCANCODE_F4] != 0;
+
             atari::u8 joy0 = 0x0F;
             if (ks[SDL_SCANCODE_UP])    joy0 &= ~0x01;
             if (ks[SDL_SCANCODE_DOWN])  joy0 &= ~0x02;
             if (ks[SDL_SCANCODE_LEFT])  joy0 &= ~0x04;
             if (ks[SDL_SCANCODE_RIGHT]) joy0 &= ~0x08;
+            bool fire0 = ks[SDL_SCANCODE_RCTRL] != 0;
+
+            // Merge SDL Gamepad input if connected
+            if (gamepad) {
+                constexpr int kDeadzone = 10000;
+                int ax = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX);
+                int ay = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTY);
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -kDeadzone)
+                    joy0 &= ~0x01;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > kDeadzone)
+                    joy0 &= ~0x02;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -kDeadzone)
+                    joy0 &= ~0x04;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > kDeadzone)
+                    joy0 &= ~0x08;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_A) ||
+                    SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_B))
+                    fire0 = true;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_START))
+                    start_btn = true;
+                if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_BACK))
+                    select_btn = true;
+            }
+
+            sys.gtia().setConsoleKeys(start_btn, select_btn, option_btn);
             sys.pia().setJoystick(0, joy0);
-            sys.gtia().setTrigger(0, ks[SDL_SCANCODE_RCTRL] != 0);
+            sys.gtia().setTrigger(0, fire0);
         }
 
         if (!dbg_actions.paused) {
@@ -359,8 +483,11 @@ int main(int argc, char* argv[]) {
 
         audio_samples.clear();
         sys.consumeStereoAudioSamples(audio_samples);
-        if (audio_dev != 0 && !dbg_actions.paused && !audio_samples.empty()) {
-            if (SDL_GetQueuedAudioSize(audio_dev) < static_cast<Uint32>(44100 * 4 / 15)) {
+        if (!dbg_actions.paused && !audio_samples.empty()) {
+            if (wav_rec.isOpen()) {
+                wav_rec.writeSamples(audio_samples);
+            }
+            if (audio_dev != 0 && SDL_GetQueuedAudioSize(audio_dev) < static_cast<Uint32>(44100 * 4 / 15)) {
                 SDL_QueueAudio(audio_dev, audio_samples.data(),
                                static_cast<Uint32>(audio_samples.size() * sizeof(atari::i16)));
             }
@@ -371,7 +498,6 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
 
-        // Preserve 4:3 aspect ratio inside window while keeping native resolution for ImGui
         int rw = 0, rh = 0;
         SDL_GetRendererOutputSize(renderer, &rw, &rh);
         double target_aspect = static_cast<double>(kCropW) / static_cast<double>(kCropH * 2);
@@ -403,7 +529,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    wav_rec.close();
     debug_ui.shutdown();
+    if (gamepad) SDL_GameControllerClose(gamepad);
     if (audio_dev != 0) SDL_CloseAudioDevice(audio_dev);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);

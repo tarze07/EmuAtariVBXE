@@ -44,6 +44,9 @@ public:
     u8 nmien() const { return nmien_; }
     u8 nmist() const { return nmist_; }
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     MemoryBus& bus_;
     Gtia& gtia_;

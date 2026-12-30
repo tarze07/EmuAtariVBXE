@@ -44,6 +44,9 @@ public:
     bool hasOsRom() const { return os_rom_loaded_; }
     bool hasBasicRom() const { return basic_rom_loaded_; }
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     Antic* antic_ = nullptr;
     Gtia* gtia_ = nullptr;

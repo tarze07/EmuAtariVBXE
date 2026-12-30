@@ -44,6 +44,9 @@ public:
     u8 colbk() const { return colbk_; }
     u8 prior() const { return prior_; }
 
+    void saveState(class StateWriter& w) const;
+    bool loadState(class StateReader& r);
+
 private:
     VideoStandard standard_ = VideoStandard::PAL;
     std::array<u32, 256> palette_{};
