@@ -1,4 +1,4 @@
-name: Build Debian Packages (Raspberry Pi & Linux)
+name: Release Packages (Windows & Debian/Raspberry Pi)
 
 on:
   push:
@@ -35,8 +35,54 @@ jobs:
           name: emu-atari-vbxe-debian-packages
           path: dist/*.deb
 
-      - name: Publish .deb packages to GitHub Release (on tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Windows x64 standalone Release
+        run: cmake -B build -A x64 -DBUILD_TESTING=OFF -DENABLE_DEBUG_UI=ON -DFETCH_SDL2=ON
+
+      - name: Build Windows x64 executable
+        run: cmake --build build --config Release --parallel
+
+      - name: Package portable Windows x64 ZIP
+        run: cpack --config build/CPackConfig.cmake -C Release -B dist
+
+      - name: Verify Windows executable smoke test
+        shell: pwsh
+        run: |
+          .\build\Release\emu_atari_vbxe.exe --headless 10 --stereo
+          Get-ChildItem dist\*.zip
+
+      - name: Upload Windows x64 ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: emu-atari-vbxe-windows-x64
+          path: dist/*.zip
+
+  publish-release:
+    needs: [ build-deb, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Debian packages
+        uses: actions/download-artifact@v4
+        with:
+          name: emu-atari-vbxe-debian-packages
+          path: release-assets
+
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: emu-atari-vbxe-windows-x64
+          path: release-assets
+
+      - name: List all release assets
+        run: ls -lh release-assets
+
+      - name: Publish all packages to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.deb
+          files: release-assets/*

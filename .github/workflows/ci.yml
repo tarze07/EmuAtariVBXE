@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  build-and-test:
+  build-and-test-linux:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -39,3 +39,25 @@ jobs:
           cmake -B build-no-imgui -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_DEBUG_UI=OFF
           cmake --build build-no-imgui
           ctest --test-dir build-no-imgui --output-on-failure
+
+  build-and-test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure (MSVC x64 + Static SDL2 + Dear ImGui + GTest)
+        run: cmake -B build -A x64 -DENABLE_DEBUG_UI=ON -DBUILD_TESTING=ON
+
+      - name: Build (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Run all 24 tests on Windows (including Klaus Dormann 6502)
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Windows headless smoke test
+        shell: pwsh
+        run: |
+          .\build\Release\emu_atari_vbxe.exe --headless 10 --dump-ppm "$env:TEMP\frame_win.ppm" --dump-wav "$env:TEMP\audio_win.wav" --save-state "$env:TEMP\state_win.avxs"
+          .\build\Release\emu_atari_vbxe.exe --headless 5 --load-state "$env:TEMP\state_win.avxs"
+          if (-not (Test-Path "$env:TEMP\frame_win.ppm")) { exit 1 }

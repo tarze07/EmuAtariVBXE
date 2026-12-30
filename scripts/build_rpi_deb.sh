@@ -58,14 +58,15 @@ docker run --rm \
         -DCMAKE_INSTALL_PREFIX=/usr \
         ${toolchain_arg}
       cmake --build "${bdir}"
-      cpack --config "${bdir}/CPackConfig.cmake" -B /src/dist
+      cpack --config "${bdir}/CPackConfig.cmake" -B "/tmp/pkg-${arch}"
+      cp "/tmp/pkg-${arch}"/*.deb /src/dist/
     }
 
     build_target arm64 "-DCMAKE_TOOLCHAIN_FILE=/src/cmake/toolchain-rpi-arm64.cmake"
     build_target armhf "-DCMAKE_TOOLCHAIN_FILE=/src/cmake/toolchain-rpi-armhf.cmake"
     build_target amd64 ""
 
-    # Fix ownership of generated .deb files when running under non-root host user
+    # Fix ownership/permissions of generated .deb files when running under non-root host user
     chmod 644 /src/dist/*.deb
     ls -lh /src/dist/*.deb
   '

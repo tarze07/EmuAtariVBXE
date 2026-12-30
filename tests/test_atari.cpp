@@ -289,6 +289,7 @@ TEST(AtariHardwareTest, StereoPokeyIndependentLeftAndRightChannels) {
 
 #include "core/media/wav_writer.hpp"
 #include <cstdio>
+#include <filesystem>
 
 TEST(AtariHardwareTest, DeterministicSaveStateRoundTrip) {
     AtariSystem sys;
@@ -327,7 +328,7 @@ TEST(AtariHardwareTest, DeterministicSaveStateRoundTrip) {
 }
 
 TEST(AtariHardwareTest, WavWriterProducesValidRiffWaveHeader) {
-    const std::string tmp_path = "/tmp/emu_atari_vbxe_test.wav";
+    const std::string tmp_path = (std::filesystem::temp_directory_path() / "emu_atari_vbxe_test.wav").string();
     WavWriter wav;
     ASSERT_TRUE(wav.open(tmp_path, 44100, 2));
     std::vector<i16> samples = { 1000, -1000, 2000, -2000, 3000, -3000 };
