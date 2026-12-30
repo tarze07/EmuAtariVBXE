@@ -484,8 +484,12 @@ void AtariSystem::tickCycle() {
     const float covox_l = cfg_.covox_enabled ? covox_.leftSample() : 0.0f;
     const float covox_r = cfg_.covox_enabled ? covox_.rightSample() : 0.0f;
     pokey_.tickCycle(spk, covox_l);
-    if (cfg_.stereo_pokey || cfg_.covox_enabled) {
+    if (cfg_.stereo_pokey) {
         pokey_right_.tickCycle(spk, covox_r);
+    } else if (cfg_.covox_enabled) {
+        // Mono POKEY (stereo off) is heard on both channels; the right channel
+        // carries it together with the right Covox DAC.
+        pokey_right_.tickCycle(spk, covox_r + pokey_.toneLevel());
     }
     sio_.tickCycle();
     vbxe_.tickCpuCycle();

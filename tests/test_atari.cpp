@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstdlib>
 #include <vector>
 #include "core/system/atari_system.hpp"
 
@@ -63,6 +64,32 @@ TEST(AtariHardwareTest, PortbBankingRambo576kHas32Banks) {
     // Bit 4 = 1 -> main RAM again
     sys.pia().write(0xD301, 0xFF);
     EXPECT_EQ(sys.bus().read(0x4000, BusMaster::CPU), 0xEE);
+}
+
+TEST(AtariHardwareTest, MonoPokeyIsHeardOnBothChannelsWithCovoxEnabled) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.stereo_pokey = false;
+    cfg.covox_enabled = true;   // default: forces the stereo output path
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Channel 1: pure tone, volume 15
+    sys.bus().cpuWrite(0xD208, 0x00);  // AUDCTL
+    sys.bus().cpuWrite(0xD20F, 0x03);  // SKCTL
+    sys.bus().cpuWrite(0xD200, 0x40);  // AUDF1
+    sys.bus().cpuWrite(0xD201, 0xAF);  // AUDC1
+    std::vector<i16> buf;
+    for (int f = 0; f < 10; ++f) { sys.runFrame(); sys.consumeStereoAudioSamples(buf); }
+    ASSERT_GT(buf.size(), 1000u);
+
+    long long left = 0, right = 0;
+    for (std::size_t i = 0; i + 1 < buf.size(); i += 2) {
+        left += std::abs(static_cast<int>(buf[i]));
+        right += std::abs(static_cast<int>(buf[i + 1]));
+    }
+    EXPECT_GT(left, 0);
+    EXPECT_GT(right, left / 2);   // right channel must not be silent
 }
 
 TEST(AtariHardwareTest, PokeyRandomTimerIrqAndAudioOutput) {
