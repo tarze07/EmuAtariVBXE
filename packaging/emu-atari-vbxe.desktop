@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=EmuAtariVBXE
+GenericName=Atari XL/XE + VBXE Emulator
+Comment=Atari XL/XE + VideoBoard XE (FX 1.24 / FX 1.26) Emulator
+Exec=emu_atari_vbxe
+Icon=emu-atari-vbxe
+Terminal=false
+Categories=Game;Emulator;
+Keywords=Atari;VBXE;XL;XE;6502;Emulator;Retro;

@@ -49,3 +49,33 @@ ctest --test-dir build --output-on-failure
 # Test wydajności, zapisu stanu, WAV i zrzutu klatki w trybie headless
 ./build/emu_atari_vbxe --headless 60 --dump-ppm frame.ppm --dump-wav audio.wav --save-state state.avxs
 ```
+
+## Paczki Debian / Raspberry Pi OS (`.deb`)
+
+Gotowe paczki `.deb` (zbudowane pod **Debian 12 Bookworm**, kompatybilne z **Raspberry Pi OS Bookworm / Trixie** oraz Ubuntu/Debian) dostępne są w zakładce [Releases](https://github.com/tarze07/EmuAtariVBXE/releases):
+
+* **`emu-atari-vbxe_0.3.0_arm64.deb`** — Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)
+* **`emu-atari-vbxe_0.3.0_armhf.deb`** — Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)
+* **`emu-atari-vbxe_0.3.0_amd64.deb`** — Debian / Ubuntu Linux (x86_64)
+
+### Instalacja na Raspberry Pi
+
+```bash
+# 64-bit Raspberry Pi OS (arm64)
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.3.0_arm64.deb
+sudo apt install ./emu-atari-vbxe_0.3.0_arm64.deb
+
+# 32-bit Raspberry Pi OS (armhf)
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.3.0_armhf.deb
+sudo apt install ./emu-atari-vbxe_0.3.0_armhf.deb
+
+# Uruchomienie (również z menu Gry / Emulator)
+emu_atari_vbxe
+```
+
+### Samodzielne zbudowanie paczek `.deb` (cross-kompilacja Docker)
+
+```bash
+./scripts/build_rpi_deb.sh
+# Wynikowe paczki .deb pojawią się w katalogu ./dist/
+```
