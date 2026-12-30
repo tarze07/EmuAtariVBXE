@@ -1,0 +1,9 @@
+build/
+cmake-build-*/
+.cache/
+.vscode/
+*.o
+*.a
+*.so
+*.exe
+compile_commands.json

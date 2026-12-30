@@ -1,0 +1,407 @@
+#include <SDL.h>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+#include "core/system/atari_system.hpp"
+#include "app/debug_ui.hpp"
+
+namespace {
+
+void printUsage(const char* prog) {
+    std::cout
+        << "EmuAtariVBXE - Atari XL/XE + VBXE (FX 1.24 / FX 1.26) Emulator\n"
+        << "Usage: " << prog << " [options]\n\n"
+        << "Options:\n"
+        << "  --os <file>             Load 16 KB Atari XL/XE OS ROM (or AltirraOS)\n"
+        << "  --basic <file>          Load 8 KB Atari BASIC ROM\n"
+        << "  --xex <file>            Load Atari .XEX executable\n"
+        << "  --atr <file>            Mount Atari .ATR disk image (D1:)\n"
+        << "  --pal                   PAL video standard (default, 49.86 Hz)\n"
+        << "  --ntsc                  NTSC video standard (59.92 Hz)\n"
+        << "  --vbxe-ver <1.24|1.26>  VBXE FX core revision (default: 1.26)\n"
+        << "  --vbxe-base <d640|d740> VBXE register base address (default: d640)\n"
+        << "  --rambo                 Enable VBXE RAMBO A-core (256 KB shared VRAM)\n"
+        << "  --no-vbxe               Disable VBXE hardware\n"
+        << "  --basic-on              Enable BASIC on boot (do not hold Option)\n"
+        << "  --scale <1..4>          Window scale factor (default: 2)\n"
+        << "  --debug                 Open with live 6502/VBXE debugger overlay visible\n"
+        << "  --headless <frames>     Run N frames headless and print framebuffer hash\n"
+        << "  --dump-ppm <file>       Save final framebuffer as PPM image (works with --headless)\n"
+        << "  --help                  Show this help message\n\n"
+        << "Controls:\n"
+        << "  Arrow keys + R-Ctrl     Joystick 0 + Fire\n"
+        << "  F2 / F3 / F4            START / SELECT / OPTION\n"
+        << "  F5                      Cold Reset\n"
+        << "  F6 / F7 / F8 / F9       Pause / Step Op / Step Line / Step Frame\n"
+        << "  F11                     Save screenshot (screenshot.ppm)\n"
+        << "  F12                     Toggle live 6502 + VBXE Inspector (Dear ImGui)\n"
+        << "  ESC                     Quit\n";
+}
+
+atari::u32 fnv1aHash(const atari::u32* data, std::size_t count) {
+    atari::u32 h = 2166136261u;
+    for (std::size_t i = 0; i < count; ++i) {
+        atari::u32 v = data[i];
+        h ^= (v & 0xFFu);         h *= 16777619u;
+        h ^= ((v >> 8) & 0xFFu);  h *= 16777619u;
+        h ^= ((v >> 16) & 0xFFu); h *= 16777619u;
+        h ^= ((v >> 24) & 0xFFu); h *= 16777619u;
+    }
+    return h;
+}
+
+atari::u8 sdlToAtariScancode(SDL_Keycode key) {
+    switch (key) {
+        case SDLK_l: return 0x00;
+        case SDLK_j: return 0x01;
+        case SDLK_SEMICOLON: return 0x02;
+        case SDLK_k: return 0x05;
+        case SDLK_o: return 0x08;
+        case SDLK_p: return 0x0A;
+        case SDLK_u: return 0x0B;
+        case SDLK_RETURN: return 0x0C;
+        case SDLK_i: return 0x0D;
+        case SDLK_MINUS: return 0x0E;
+        case SDLK_EQUALS: return 0x0F;
+        case SDLK_v: return 0x10;
+        case SDLK_c: return 0x12;
+        case SDLK_b: return 0x15;
+        case SDLK_x: return 0x16;
+        case SDLK_z: return 0x17;
+        case SDLK_4: return 0x18;
+        case SDLK_3: return 0x1A;
+        case SDLK_6: return 0x1B;
+        case SDLK_5: return 0x1D;
+        case SDLK_2: return 0x1E;
+        case SDLK_1: return 0x1F;
+        case SDLK_COMMA: return 0x20;
+        case SDLK_SPACE: return 0x21;
+        case SDLK_PERIOD: return 0x22;
+        case SDLK_n: return 0x23;
+        case SDLK_m: return 0x25;
+        case SDLK_SLASH: return 0x26;
+        case SDLK_r: return 0x28;
+        case SDLK_e: return 0x2A;
+        case SDLK_y: return 0x2B;
+        case SDLK_TAB: return 0x2C;
+        case SDLK_t: return 0x2D;
+        case SDLK_w: return 0x2E;
+        case SDLK_q: return 0x2F;
+        case SDLK_9: return 0x30;
+        case SDLK_0: return 0x32;
+        case SDLK_7: return 0x33;
+        case SDLK_BACKSPACE: return 0x34;
+        case SDLK_8: return 0x35;
+        case SDLK_f: return 0x38;
+        case SDLK_h: return 0x39;
+        case SDLK_d: return 0x3A;
+        case SDLK_g: return 0x3D;
+        case SDLK_s: return 0x3E;
+        case SDLK_a: return 0x3F;
+        default: return 0xFF;
+    }
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    atari::SystemConfig cfg;
+    int scale = 2;
+    int headless_frames = 0;
+    bool start_debug = false;
+    std::string dump_ppm_path;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        auto needVal = [&](const std::string& flag) -> std::string {
+            if (i + 1 >= argc) {
+                std::cerr << "Missing value for " << flag << "\n";
+                std::exit(1);
+            }
+            return argv[++i];
+        };
+
+        if (arg == "--help" || arg == "-h") {
+            printUsage(argv[0]);
+            return 0;
+        } else if (arg == "--os") {
+            cfg.os_rom_path = needVal(arg);
+        } else if (arg == "--basic") {
+            cfg.basic_rom_path = needVal(arg);
+        } else if (arg == "--xex") {
+            cfg.xex_path = needVal(arg);
+        } else if (arg == "--atr") {
+            cfg.atr_path = needVal(arg);
+        } else if (arg == "--pal") {
+            cfg.video_standard = atari::VideoStandard::PAL;
+        } else if (arg == "--ntsc") {
+            cfg.video_standard = atari::VideoStandard::NTSC;
+        } else if (arg == "--vbxe-ver") {
+            std::string v = needVal(arg);
+            if (v == "1.24") cfg.vbxe_version = atari::VbxeVersion::FX_1_24;
+            else if (v == "1.26") cfg.vbxe_version = atari::VbxeVersion::FX_1_26;
+            else {
+                std::cerr << "Unknown VBXE version: " << v << " (expected 1.24 or 1.26)\n";
+                return 1;
+            }
+        } else if (arg == "--vbxe-base") {
+            std::string b = needVal(arg);
+            if (b == "d640" || b == "D640" || b == "0xd640") cfg.vbxe_base = atari::VbxeBase::D640;
+            else if (b == "d740" || b == "D740" || b == "0xd740") cfg.vbxe_base = atari::VbxeBase::D740;
+            else {
+                std::cerr << "Unknown VBXE base: " << b << " (expected d640 or d740)\n";
+                return 1;
+            }
+        } else if (arg == "--rambo") {
+            cfg.vbxe_rambo_core = true;
+            cfg.memory_config = atari::MemoryConfig::RAMBO_320K;
+        } else if (arg == "--no-vbxe") {
+            cfg.vbxe_enabled = false;
+        } else if (arg == "--basic-on") {
+            cfg.basic_enabled = true;
+        } else if (arg == "--scale") {
+            scale = std::max(1, std::min(4, std::stoi(needVal(arg))));
+        } else if (arg == "--debug") {
+            start_debug = true;
+        } else if (arg == "--headless") {
+            headless_frames = std::max(1, std::stoi(needVal(arg)));
+        } else if (arg == "--dump-ppm") {
+            dump_ppm_path = needVal(arg);
+        } else {
+            std::cerr << "Unknown argument: " << arg << "\n";
+            printUsage(argv[0]);
+            return 1;
+        }
+    }
+
+    atari::AtariSystem sys;
+    std::string err;
+    if (!sys.initialize(cfg, &err)) {
+        std::cerr << "Initialization error: " << err << "\n";
+        return 1;
+    }
+
+    if (headless_frames > 0) {
+        auto t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < headless_frames; ++f) {
+            sys.runFrame();
+        }
+        auto t1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const auto& fb = sys.framebuffer();
+        atari::u32 hash = fnv1aHash(fb.data(), fb.size());
+        std::cout << "Headless run complete: " << headless_frames << " frames in "
+                  << ms << " ms (" << (headless_frames * 1000.0 / std::max(ms, 0.001)) << " FPS)\n"
+                  << "CPU cycles: " << sys.cpu().totalCycles()
+                  << " | Framebuffer FNV1a: 0x" << std::hex << hash << std::dec << "\n";
+        if (!dump_ppm_path.empty()) {
+            if (sys.saveFramebufferPpm(dump_ppm_path)) {
+                std::cout << "Saved PPM frame to: " << dump_ppm_path << "\n";
+            } else {
+                std::cerr << "Failed to save PPM frame to: " << dump_ppm_path << "\n";
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+        std::cerr << "SDL_Init failed: " << SDL_GetError() << "\n";
+        return 1;
+    }
+
+    constexpr int kCropX = 48;
+    constexpr int kCropW = 672;
+    constexpr int kCropH = atari::FB_HEIGHT;
+
+    const int win_w = kCropW * scale;
+    const int win_h = kCropH * 2 * scale;
+
+    std::string title = "EmuAtariVBXE - Atari XL/XE";
+    if (cfg.vbxe_enabled) {
+        title += (cfg.vbxe_version == atari::VbxeVersion::FX_1_26) ? " + VBXE FX 1.26" : " + VBXE FX 1.24";
+        if (cfg.vbxe_rambo_core) title += " (RAMBO)";
+    }
+
+    SDL_Window* window = SDL_CreateWindow(
+        title.c_str(),
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        win_w, win_h,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN
+    );
+    if (!window) {
+        std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer) {
+        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    }
+
+    SDL_Texture* texture = SDL_CreateTexture(
+        renderer,
+        SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        atari::FB_WIDTH,
+        atari::FB_HEIGHT
+    );
+
+    atari::DebugUi debug_ui;
+    debug_ui.init(window, renderer);
+    debug_ui.setVisible(start_debug);
+    atari::DebugActions dbg_actions{};
+
+    SDL_AudioSpec want{}, have{};
+    want.freq = 44100;
+    want.format = AUDIO_S16SYS;
+    want.channels = 1;
+    want.samples = 1024;
+    SDL_AudioDeviceID audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    if (audio_dev != 0) {
+        SDL_PauseAudioDevice(audio_dev, 0);
+    }
+
+    const double frame_ms = 1000.0 / sys.targetFps();
+    double measured_fps = sys.targetFps();
+    std::vector<atari::i16> audio_samples;
+    bool running = true;
+
+    while (running) {
+        auto frame_start = std::chrono::steady_clock::now();
+
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            debug_ui.processEvent(ev);
+            if (ev.type == SDL_QUIT) {
+                running = false;
+            } else if (ev.type == SDL_KEYDOWN) {
+                SDL_Keycode sym = ev.key.keysym.sym;
+                if (sym == SDLK_ESCAPE) {
+                    running = false;
+                } else if (sym == SDLK_F12) {
+                    debug_ui.toggle();
+                } else if (sym == SDLK_F5) {
+                    dbg_actions.cold_reset = true;
+                } else if (sym == SDLK_F6) {
+                    dbg_actions.paused = !dbg_actions.paused;
+                } else if (sym == SDLK_F7) {
+                    dbg_actions.paused = true;
+                    dbg_actions.step_instruction = true;
+                } else if (sym == SDLK_F8) {
+                    dbg_actions.paused = true;
+                    dbg_actions.step_scanline = true;
+                } else if (sym == SDLK_F9) {
+                    dbg_actions.paused = true;
+                    dbg_actions.step_frame = true;
+                } else if (sym == SDLK_F11) {
+                    dbg_actions.save_screenshot = true;
+                } else if (!debug_ui.wantsKeyboard()) {
+                    atari::u8 sc = sdlToAtariScancode(sym);
+                    if (sc != 0xFF) {
+                        bool sh = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                        bool ct = (ev.key.keysym.mod & KMOD_CTRL) != 0;
+                        sys.pokey().keyDown(sc, sh, ct);
+                    }
+                }
+            } else if (ev.type == SDL_KEYUP && !debug_ui.wantsKeyboard()) {
+                sys.pokey().keyUp();
+            }
+        }
+
+        if (dbg_actions.cold_reset) {
+            sys.reset(true);
+            dbg_actions.cold_reset = false;
+        }
+        if (dbg_actions.save_screenshot) {
+            const std::string out_path = dump_ppm_path.empty() ? "screenshot.ppm" : dump_ppm_path;
+            sys.saveFramebufferPpm(out_path);
+            dbg_actions.save_screenshot = false;
+        }
+
+        if (!debug_ui.wantsKeyboard()) {
+            const Uint8* ks = SDL_GetKeyboardState(nullptr);
+            sys.gtia().setConsoleKeys(ks[SDL_SCANCODE_F2] != 0,
+                                      ks[SDL_SCANCODE_F3] != 0,
+                                      ks[SDL_SCANCODE_F4] != 0);
+            atari::u8 joy0 = 0x0F;
+            if (ks[SDL_SCANCODE_UP])    joy0 &= ~0x01;
+            if (ks[SDL_SCANCODE_DOWN])  joy0 &= ~0x02;
+            if (ks[SDL_SCANCODE_LEFT])  joy0 &= ~0x04;
+            if (ks[SDL_SCANCODE_RIGHT]) joy0 &= ~0x08;
+            sys.pia().setJoystick(0, joy0);
+            sys.gtia().setTrigger(0, ks[SDL_SCANCODE_RCTRL] != 0);
+        }
+
+        if (!dbg_actions.paused) {
+            sys.runFrame();
+        } else if (dbg_actions.step_frame) {
+            sys.runFrame();
+            dbg_actions.step_frame = false;
+        } else if (dbg_actions.step_scanline) {
+            sys.stepScanline();
+            dbg_actions.step_scanline = false;
+        } else if (dbg_actions.step_instruction) {
+            sys.stepInstruction();
+            dbg_actions.step_instruction = false;
+        }
+
+        audio_samples.clear();
+        sys.consumeAudioSamples(audio_samples);
+        if (audio_dev != 0 && !dbg_actions.paused && !audio_samples.empty()) {
+            if (SDL_GetQueuedAudioSize(audio_dev) < static_cast<Uint32>(44100 * 2 / 15)) {
+                SDL_QueueAudio(audio_dev, audio_samples.data(),
+                               static_cast<Uint32>(audio_samples.size() * sizeof(atari::i16)));
+            }
+        }
+
+        const auto& fb = sys.framebuffer();
+        SDL_UpdateTexture(texture, nullptr, fb.data(), atari::FB_WIDTH * static_cast<int>(sizeof(atari::u32)));
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+
+        // Preserve 4:3 aspect ratio inside window while keeping native resolution for ImGui
+        int rw = 0, rh = 0;
+        SDL_GetRendererOutputSize(renderer, &rw, &rh);
+        double target_aspect = static_cast<double>(kCropW) / static_cast<double>(kCropH * 2);
+        SDL_Rect dst_rect{};
+        if (static_cast<double>(rw) / std::max(rh, 1) > target_aspect) {
+            dst_rect.h = rh;
+            dst_rect.w = static_cast<int>(rh * target_aspect);
+            dst_rect.x = (rw - dst_rect.w) / 2;
+            dst_rect.y = 0;
+        } else {
+            dst_rect.w = rw;
+            dst_rect.h = static_cast<int>(rw / target_aspect);
+            dst_rect.x = 0;
+            dst_rect.y = (rh - dst_rect.h) / 2;
+        }
+        SDL_Rect src_rect{kCropX, 0, kCropW, kCropH};
+        SDL_RenderCopy(renderer, texture, &src_rect, &dst_rect);
+
+        debug_ui.render(sys, dbg_actions, measured_fps);
+        SDL_RenderPresent(renderer);
+
+        auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_start).count();
+        if (elapsed < frame_ms) {
+            std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(frame_ms - elapsed));
+        }
+        double total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_start).count();
+        if (total_ms > 0.1) {
+            measured_fps = 0.9 * measured_fps + 0.1 * (1000.0 / total_ms);
+        }
+    }
+
+    debug_ui.shutdown();
+    if (audio_dev != 0) SDL_CloseAudioDevice(audio_dev);
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
