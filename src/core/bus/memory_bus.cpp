@@ -4,6 +4,7 @@
 #include "core/pokey/pokey.hpp"
 #include "core/pia/pia.hpp"
 #include "core/vbxe/vbxe.hpp"
+#include "core/media/cartridge.hpp"
 #include <algorithm>
 
 namespace atari {
@@ -12,12 +13,15 @@ MemoryBus::MemoryBus() {
     reset();
 }
 
-void MemoryBus::attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe) {
+void MemoryBus::attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe,
+                              Pokey* pokey_right, Cartridge* cart) {
     antic_ = antic;
     gtia_ = gtia;
     pokey_ = pokey;
+    pokey_right_ = pokey_right;
     pia_ = pia;
     vbxe_ = vbxe;
+    cart_ = cart;
 }
 
 void MemoryBus::configure(const SystemConfig& cfg) {
@@ -161,9 +165,18 @@ u8 MemoryBus::readIo(u16 addr) {
     }
     switch (addr & 0xFF00) {
         case 0xD000: return gtia_  ? gtia_->read(addr)  : 0xFF;
-        case 0xD200: return pokey_ ? pokey_->read(addr) : 0xFF;
+        case 0xD200:
+            if (cfg_.stereo_pokey && pokey_right_ && (addr & 0x0010)) {
+                return pokey_right_->read(addr);
+            }
+            return pokey_ ? pokey_->read(addr) : 0xFF;
         case 0xD300: return pia_   ? pia_->read(addr)   : 0xFF;
         case 0xD400: return antic_ ? antic_->read(addr) : 0xFF;
+        case 0xD500: {
+            u8 v = cart_ ? cart_->readCctl(addr) : 0xFF;
+            if (gtia_ && cart_) gtia_->setCartridgeRd5(cart_->rd5());
+            return v;
+        }
         default:     return 0xFF;
     }
 }
@@ -175,9 +188,21 @@ void MemoryBus::writeIo(u16 addr, u8 val) {
     }
     switch (addr & 0xFF00) {
         case 0xD000: if (gtia_)  gtia_->write(addr, val);  break;
-        case 0xD200: if (pokey_) pokey_->write(addr, val); break;
+        case 0xD200:
+            if (cfg_.stereo_pokey && pokey_right_ && (addr & 0x0010)) {
+                pokey_right_->write(addr, val);
+            } else if (pokey_) {
+                pokey_->write(addr, val);
+            }
+            break;
         case 0xD300: if (pia_)   pia_->write(addr, val);   break;
         case 0xD400: if (antic_) antic_->write(addr, val); break;
+        case 0xD500:
+            if (cart_) {
+                cart_->writeCctl(addr, val);
+                if (gtia_) gtia_->setCartridgeRd5(cart_->rd5());
+            }
+            break;
         default: break;
     }
 }
@@ -188,11 +213,19 @@ u8 MemoryBus::read(u16 addr, BusMaster master) {
         return readIo(addr);
     }
 
-    // VBXE MEMAC A / MEMAC B interception (takes priority over RAM/ROM/RAMBO)
+    // VBXE MEMAC A / MEMAC B interception (takes priority over RAM/ROM/RAMBO/Cartridge)
     if (vbxe_) {
         u8 vval = 0;
         if (vbxe_->memacRead(addr, master, vval)) {
             return vval;
+        }
+    }
+
+    // Cartridge ROM ($8000-$BFFF, overrides BASIC ROM and base RAM when RD4/RD5 active)
+    if (cart_ && addr >= 0x8000 && addr < 0xC000) {
+        u8 cval = 0;
+        if (cart_->readRom(addr, cval)) {
+            return cval;
         }
     }
 
@@ -243,6 +276,13 @@ void MemoryBus::write(u16 addr, u8 val, BusMaster master) {
     // VBXE MEMAC A / MEMAC B interception
     if (vbxe_ && vbxe_->memacWrite(addr, master, val)) {
         return;
+    }
+
+    // Writes to active Cartridge ROM regions are ignored
+    if (cart_ && addr >= 0x8000 && addr < 0xC000) {
+        if ((addr < 0xA000 && cart_->rd4()) || (addr >= 0xA000 && cart_->rd5())) {
+            return;
+        }
     }
 
     const u8 portb = pia_ ? pia_->portB() : 0xFF;

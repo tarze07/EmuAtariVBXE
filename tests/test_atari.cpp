@@ -204,3 +204,85 @@ TEST(AtariHardwareTest, XexInitAdExecutesBetweenSegmentsAndWritesVbxeVram) {
     sys.stepInstruction();
     EXPECT_EQ(sys.cpu().a(), 0x99);
 }
+
+TEST(AtariHardwareTest, CartridgeStandardAndBankedMappersAndTrig3) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // No cartridge inserted -> TRIG3 ($D013) must be 0
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 0);
+
+    // 1. Standard 8 KB raw ROM
+    std::vector<u8> rom8k(8192, 0xEA);
+    rom8k[0] = 0x5C;
+    rom8k[8191] = 0xA3;
+    ASSERT_TRUE(sys.loadCartBytes(rom8k));
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 1); // RD5 active -> TRIG3 = 1
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x5C);
+    EXPECT_EQ(sys.bus().cpuRead(0xBFFF), 0xA3);
+    // Writes to ROM must be ignored
+    sys.bus().cpuWrite(0xA000, 0x11);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x5C);
+
+    // 2. .CAR Type 12: XEGS 32 KB (4 x 8 KB banks: switchable $8000-$9FFF, fixed bank 3 at $A000-$BFFF)
+    std::vector<u8> xegs(16 + 32768, 0);
+    xegs[0] = 'C'; xegs[1] = 'A'; xegs[2] = 'R'; xegs[3] = 'T';
+    xegs[7] = 12; // Type 12 = XEGS 32 KB
+    for (int b = 0; b < 4; ++b) {
+        xegs[16 + b * 8192] = static_cast<u8>(0xB0 + b);
+    }
+    ASSERT_TRUE(sys.loadCartBytes(xegs));
+    EXPECT_EQ(sys.bus().cpuRead(0x8000), 0xB0); // Bank 0 at $8000
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0xB3); // Fixed last bank 3 at $A000
+    sys.bus().cpuWrite(0xD500, 0x02);           // Select bank 2
+    EXPECT_EQ(sys.bus().cpuRead(0x8000), 0xB2);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0xB3);
+
+    // 3. .CAR Type 41: Atarimax 128 KB (16 x 8 KB banks; $D500-$D50F select bank, $D510 disables cart)
+    std::vector<u8> amax(16 + 128 * 1024, 0);
+    amax[0] = 'C'; amax[1] = 'A'; amax[2] = 'R'; amax[3] = 'T';
+    amax[7] = 41;
+    for (int b = 0; b < 16; ++b) {
+        amax[16 + b * 8192] = static_cast<u8>(0x40 + b);
+    }
+    ASSERT_TRUE(sys.loadCartBytes(amax));
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 1);
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x40);
+    (void)sys.bus().cpuRead(0xD507); // Switch to bank 7
+    EXPECT_EQ(sys.bus().cpuRead(0xA000), 0x47);
+    (void)sys.bus().cpuRead(0xD510); // Disable cart -> RD5 drops -> TRIG3 = 0!
+    EXPECT_EQ(sys.bus().cpuRead(0xD013), 0);
+}
+
+TEST(AtariHardwareTest, StereoPokeyIndependentLeftAndRightChannels) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.stereo_pokey = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Keep Left POKEY ($D200-$D20F) silent, play pure tone ONLY on Right POKEY ($D210-$D21F)
+    sys.bus().cpuWrite(0xD201, 0x00); // Left ch1 volume = 0
+    sys.bus().cpuWrite(0xD210, 12);   // Right AUDF1 = 12
+    sys.bus().cpuWrite(0xD211, 0xAF); // Right AUDC1 = pure tone, volume 15
+    sys.bus().cpuWrite(0xD218, 0x40); // Right AUDCTL = 1.79 MHz fast clock
+    sys.bus().cpuWrite(0xD219, 0x00); // Right STIMER
+
+    sys.runCycles(1000);
+
+    std::vector<i16> stereo;
+    sys.consumeStereoAudioSamples(stereo);
+    ASSERT_GE(stereo.size(), 20u);
+    ASSERT_EQ(stereo.size() % 2, 0u);
+
+    bool left_any = false;
+    bool right_any = false;
+    for (std::size_t i = 0; i < stereo.size(); i += 2) {
+        if (stereo[i] != 0) left_any = true;
+        if (stereo[i + 1] != 0) right_any = true;
+    }
+    EXPECT_FALSE(left_any);
+    EXPECT_TRUE(right_any);
+}

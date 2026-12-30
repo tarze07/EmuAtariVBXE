@@ -12,13 +12,15 @@ class Gtia;
 class Pokey;
 class Pia6520;
 class VbxeCore;
+class Cartridge;
 
-// Atari XL/XE 64 KB address bus + PORTB MMU + extended RAM (130XE/RAMBO) + VBXE MEMAC A/B routing.
+// Atari XL/XE 64 KB address bus + PORTB MMU + extended RAM (130XE/RAMBO) + Cartridge + VBXE MEMAC A/B routing.
 class MemoryBus : public CpuBus {
 public:
     MemoryBus();
 
-    void attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe);
+    void attachDevices(Antic* antic, Gtia* gtia, Pokey* pokey, Pia6520* pia, VbxeCore* vbxe,
+                       Pokey* pokey_right = nullptr, Cartridge* cart = nullptr);
     void configure(const SystemConfig& cfg);
     void reset();
 
@@ -46,8 +48,10 @@ private:
     Antic* antic_ = nullptr;
     Gtia* gtia_ = nullptr;
     Pokey* pokey_ = nullptr;
+    Pokey* pokey_right_ = nullptr;
     Pia6520* pia_ = nullptr;
     VbxeCore* vbxe_ = nullptr;
+    Cartridge* cart_ = nullptr;
 
     SystemConfig cfg_{};
 

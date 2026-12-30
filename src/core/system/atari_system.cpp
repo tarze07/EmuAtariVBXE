@@ -7,7 +7,7 @@ namespace atari {
 AtariSystem::AtariSystem()
     : antic_(bus_, gtia_),
       cpu_(bus_) {
-    bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_);
+    bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_, &pokey_right_, &cart_);
     framebuffer_.fill(0xFF000000u);
 }
 
@@ -17,6 +17,7 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
     bus_.configure(cfg_);
     gtia_.configure(cfg_.video_standard);
     pokey_.configure(cfg_.video_standard, 44100);
+    pokey_right_.configure(cfg_.video_standard, 44100);
     antic_.configure(cfg_.video_standard);
     vbxe_.configure(cfg_);
 
@@ -36,6 +37,14 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
         }
     }
 
+    if (!cfg_.cart_path.empty()) {
+        if (!loadCart(cfg_.cart_path, error_out)) {
+            return false;
+        }
+    } else {
+        cart_.unload();
+    }
+
     reset(true);
 
     if (!cfg_.atr_path.empty()) {
@@ -50,7 +59,7 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
             if (error_out) *error_out = "Failed to load XEX file: " + cfg_.xex_path;
             return false;
         }
-    } else if (cfg_.os_rom_path.empty() && cfg_.atr_path.empty() && cfg_.vbxe_enabled) {
+    } else if (cfg_.os_rom_path.empty() && cfg_.atr_path.empty() && cfg_.cart_path.empty() && cfg_.vbxe_enabled) {
         installBuiltInVbxeDemo();
     }
 
@@ -63,10 +72,13 @@ void AtariSystem::reset(bool cold) {
     }
     gtia_.reset();
     pokey_.reset();
+    pokey_right_.reset();
     pia_.reset();
     vbxe_.reset();
+    cart_.reset();
     antic_.reset();
 
+    gtia_.setCartridgeRd5(cart_.rd5());
     // Hold Option key on boot if BASIC disabled
     gtia_.setConsoleKeys(false, false, !cfg_.basic_enabled);
 
@@ -86,6 +98,27 @@ double AtariSystem::targetFps() const {
     return CPU_CLOCK_NTSC / (CYCLES_PER_SCANLINE * SCANLINES_NTSC);   // ~59.92 Hz
 }
 
+void AtariSystem::consumeStereoAudioSamples(std::vector<i16>& out_interleaved) {
+    std::vector<i16> left;
+    pokey_.consumeAudioSamples(left);
+    if (cfg_.stereo_pokey) {
+        std::vector<i16> right;
+        pokey_right_.consumeAudioSamples(right);
+        std::size_t n = std::min(left.size(), right.size());
+        out_interleaved.reserve(out_interleaved.size() + n * 2);
+        for (std::size_t i = 0; i < n; ++i) {
+            out_interleaved.push_back(left[i]);
+            out_interleaved.push_back(right[i]);
+        }
+    } else {
+        out_interleaved.reserve(out_interleaved.size() + left.size() * 2);
+        for (i16 s : left) {
+            out_interleaved.push_back(s);
+            out_interleaved.push_back(s);
+        }
+    }
+}
+
 bool AtariSystem::loadOsRom(const std::string& path) {
     std::vector<u8> data;
     if (!readBinaryFile(path, data)) return false;
@@ -100,6 +133,18 @@ bool AtariSystem::loadBasicRom(const std::string& path) {
 
 bool AtariSystem::loadAtr(const std::string& path) {
     return disk_.loadFromFile(path);
+}
+
+bool AtariSystem::loadCart(const std::string& path, std::string* error_out) {
+    if (!cart_.loadFromFile(path, error_out)) return false;
+    gtia_.setCartridgeRd5(cart_.rd5());
+    return true;
+}
+
+bool AtariSystem::loadCartBytes(const std::vector<u8>& bytes, std::string* error_out) {
+    if (!cart_.loadFromBytes(bytes, error_out)) return false;
+    gtia_.setCartridgeRd5(cart_.rd5());
+    return true;
 }
 
 bool AtariSystem::loadXex(const std::string& path) {
@@ -305,6 +350,9 @@ void AtariSystem::tickCycle() {
     }
 
     pokey_.tickCycle();
+    if (cfg_.stereo_pokey) {
+        pokey_right_.tickCycle();
+    }
     vbxe_.tickCpuCycle();
 
     // Render the 2 color clocks of this machine cycle when inside active display (scanlines 8..247)

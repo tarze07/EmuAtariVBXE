@@ -34,8 +34,8 @@ void Gtia::reset() {
     p_pf_.fill(0);
     m_pl_.fill(0);
     p_pl_.fill(0);
-    trig_.fill(1);
-    trig_latched_.fill(1);
+    trig_ = {1, 1, 1, 0};
+    trig_latched_ = {1, 1, 1, 0};
     consol_keys_ = 0x07;
     gtia_latch_ = 0;
     gtia_latch_phase_ = false;
@@ -79,10 +79,17 @@ std::array<u32, 256> Gtia::buildStandardPalette(VideoStandard standard) {
 }
 
 void Gtia::setTrigger(int port, bool pressed) {
-    if (port < 0 || port >= 4) return;
+    if (port < 0 || port >= 3) return; // Port 3 is wired to RD5 cartridge line on XL/XE
     trig_[port] = pressed ? 0 : 1;
     if (pressed && (gractl_ & 0x04)) {
         trig_latched_[port] = 0;
+    }
+}
+
+void Gtia::setCartridgeRd5(bool rd5) {
+    trig_[3] = rd5 ? 1 : 0;
+    if ((gractl_ & 0x04) == 0 || rd5) {
+        trig_latched_[3] = trig_[3];
     }
 }
 

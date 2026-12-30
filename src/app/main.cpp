@@ -20,8 +20,10 @@ void printUsage(const char* prog) {
         << "  --basic <file>          Load 8 KB Atari BASIC ROM\n"
         << "  --xex <file>            Load Atari .XEX executable\n"
         << "  --atr <file>            Mount Atari .ATR disk image (D1:)\n"
+        << "  --cart <file>           Insert Atari .CAR or 8KB/16KB .ROM cartridge\n"
         << "  --pal                   PAL video standard (default, 49.86 Hz)\n"
         << "  --ntsc                  NTSC video standard (59.92 Hz)\n"
+        << "  --stereo                Enable Stereo POKEY ($D210-$D21F right channel)\n"
         << "  --vbxe-ver <1.24|1.26>  VBXE FX core revision (default: 1.26)\n"
         << "  --vbxe-base <d640|d740> VBXE register base address (default: d640)\n"
         << "  --rambo                 Enable VBXE RAMBO A-core (256 KB shared VRAM)\n"
@@ -136,10 +138,14 @@ int main(int argc, char* argv[]) {
             cfg.xex_path = needVal(arg);
         } else if (arg == "--atr") {
             cfg.atr_path = needVal(arg);
+        } else if (arg == "--cart") {
+            cfg.cart_path = needVal(arg);
         } else if (arg == "--pal") {
             cfg.video_standard = atari::VideoStandard::PAL;
         } else if (arg == "--ntsc") {
             cfg.video_standard = atari::VideoStandard::NTSC;
+        } else if (arg == "--stereo") {
+            cfg.stereo_pokey = true;
         } else if (arg == "--vbxe-ver") {
             std::string v = needVal(arg);
             if (v == "1.24") cfg.vbxe_version = atari::VbxeVersion::FX_1_24;
@@ -260,7 +266,7 @@ int main(int argc, char* argv[]) {
     SDL_AudioSpec want{}, have{};
     want.freq = 44100;
     want.format = AUDIO_S16SYS;
-    want.channels = 1;
+    want.channels = 2;
     want.samples = 1024;
     SDL_AudioDeviceID audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (audio_dev != 0) {
@@ -352,9 +358,9 @@ int main(int argc, char* argv[]) {
         }
 
         audio_samples.clear();
-        sys.consumeAudioSamples(audio_samples);
+        sys.consumeStereoAudioSamples(audio_samples);
         if (audio_dev != 0 && !dbg_actions.paused && !audio_samples.empty()) {
-            if (SDL_GetQueuedAudioSize(audio_dev) < static_cast<Uint32>(44100 * 2 / 15)) {
+            if (SDL_GetQueuedAudioSize(audio_dev) < static_cast<Uint32>(44100 * 4 / 15)) {
                 SDL_QueueAudio(audio_dev, audio_samples.data(),
                                static_cast<Uint32>(audio_samples.size() * sizeof(atari::i16)));
             }

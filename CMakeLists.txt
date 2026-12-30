@@ -18,6 +18,7 @@ add_library(emu_core STATIC
     src/core/antic/antic.cpp
     src/core/vbxe/vbxe.cpp
     src/core/media/media.cpp
+    src/core/media/cartridge.cpp
     src/core/debug/disasm6502.cpp
     src/core/debug/vbxe_inspector.cpp
     src/core/system/atari_system.cpp

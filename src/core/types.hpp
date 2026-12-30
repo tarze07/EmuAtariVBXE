@@ -51,6 +51,7 @@ struct SystemConfig {
     std::string basic_rom_path;
     std::string xex_path;
     std::string atr_path;
+    std::string cart_path;
 };
 
 // Framebuffer layout:

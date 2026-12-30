@@ -21,6 +21,8 @@ public:
 
     // Input controls (active low: 0 = pressed, 1 = released)
     void setTrigger(int port, bool pressed);
+    // Atari XL/XE hardware: TRIG3 ($D013) reflects cartridge RD5 line (1 = cart at $A000-$BFFF, 0 = none)
+    void setCartridgeRd5(bool rd5);
     void setConsoleKeys(bool start, bool select, bool option);
     bool speakerBit() const { return (consol_out_ & 0x08) != 0; }
 
