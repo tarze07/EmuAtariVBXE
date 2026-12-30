@@ -34,7 +34,8 @@ enum class MemoryConfig : u8 {
     XL_64K = 0,
     XE_128K = 1,
     RAMBO_320K = 2,
-    COMPY_320K = 3
+    COMPY_320K = 3,
+    RAMBO_576K = 4   // 512 KB extra (32 banks, PORTB bits 2,3,5,6,7)
 };
 
 struct SystemConfig {

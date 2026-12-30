@@ -4,6 +4,11 @@
 
 namespace atari {
 
+namespace {
+// Frames of OS cold start (~2.4 s PAL) before an .XEX given on the command line is loaded.
+constexpr int kXexBootFrames = 120;
+}
+
 AtariSystem::AtariSystem()
     : sio_(pokey_, pia_, disk_, tape_),
       antic_(bus_, gtia_),
@@ -71,6 +76,11 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
     }
 
     if (!cfg_.xex_path.empty()) {
+        // With a real OS ROM, let it finish cold start first (interrupts, VBI, RTCLOK),
+        // as a DOS would on real hardware: INIT routines often wait for VBLANK.
+        if (!cfg_.os_rom_path.empty()) {
+            for (int f = 0; f < kXexBootFrames; ++f) runFrame();
+        }
         if (!loadXex(cfg_.xex_path)) {
             if (error_out) *error_out = "Failed to load XEX file: " + cfg_.xex_path;
             return false;

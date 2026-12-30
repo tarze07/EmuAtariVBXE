@@ -1,6 +1,7 @@
 #ifndef SDL_MAIN_HANDLED
 #define SDL_MAIN_HANDLED
 #endif
+#include <cctype>
 #include <SDL.h>
 #include <algorithm>
 #include <chrono>
@@ -41,6 +42,7 @@ void printUsage(const char* prog) {
         << "  --vbxe-ver <1.24|1.26>  VBXE FX core revision (default: 1.26)\n"
         << "  --vbxe-base <d640|d740> VBXE register base address (default: d640)\n"
         << "  --rambo                 Enable VBXE RAMBO A-core (256 KB shared VRAM)\n"
+        << "  --memory <size>         RAM: 64k, 128k, 320k (RAMBO), compy320k, 576k (RAMBO 512K)\n"
         << "  --no-vbxe               Disable VBXE hardware\n"
         << "  --basic-on              Enable BASIC on boot (do not hold Option)\n"
         << "  --scale <1..4>          Window scale factor (default: 2)\n"
@@ -255,6 +257,18 @@ int main(int argc, char* argv[]) {
             else if (b == "d740" || b == "D740" || b == "0xd740") cfg.vbxe_base = atari::VbxeBase::D740;
             else {
                 std::cerr << "Unknown VBXE base: " << b << " (expected d640 or d740)\n";
+                return 1;
+            }
+        } else if (arg == "--memory") {
+            std::string m = needVal(arg);
+            for (auto& ch : m) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (m == "64k") cfg.memory_config = atari::MemoryConfig::XL_64K;
+            else if (m == "128k") cfg.memory_config = atari::MemoryConfig::XE_128K;
+            else if (m == "320k") cfg.memory_config = atari::MemoryConfig::RAMBO_320K;
+            else if (m == "compy320k") cfg.memory_config = atari::MemoryConfig::COMPY_320K;
+            else if (m == "576k") cfg.memory_config = atari::MemoryConfig::RAMBO_576K;
+            else {
+                std::cerr << "Unknown memory size: " << m << " (expected 64k, 128k, 320k, compy320k or 576k)\n";
                 return 1;
             }
         } else if (arg == "--rambo") {

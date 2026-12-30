@@ -60,6 +60,7 @@ bool loadConfigIni(const std::string& path, SystemConfig& cfg) {
             else if (lv == "128k" || lv == "xe_128k") cfg.memory_config = MemoryConfig::XE_128K;
             else if (lv == "rambo_320k" || lv == "320k") cfg.memory_config = MemoryConfig::RAMBO_320K;
             else if (lv == "compy_320k") cfg.memory_config = MemoryConfig::COMPY_320K;
+            else if (lv == "rambo_576k" || lv == "576k") cfg.memory_config = MemoryConfig::RAMBO_576K;
         } else if (key == "basic_enabled") {
             cfg.basic_enabled = parseBool(val);
         } else if (key == "stereo_pokey") {
@@ -101,6 +102,7 @@ bool saveConfigIni(const std::string& path, const SystemConfig& cfg) {
             case MemoryConfig::XE_128K:    return "128k";
             case MemoryConfig::RAMBO_320K: return "rambo_320k";
             case MemoryConfig::COMPY_320K: return "compy_320k";
+            case MemoryConfig::RAMBO_576K: return "rambo_576k";
         }
         return "128k";
     };
