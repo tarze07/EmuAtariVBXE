@@ -41,6 +41,9 @@ void MemoryBus::configure(const SystemConfig& cfg) {
         case MemoryConfig::COMPY_320K:
             ext_ram_.assign(16 * 16384, 0); // 256 KB extra (16 banks)
             break;
+        case MemoryConfig::RAMBO_576K:
+            ext_ram_.assign(32 * 16384, 0); // 512 KB extra (32 banks)
+            break;
     }
 }
 
@@ -140,6 +143,16 @@ bool MemoryBus::resolveExtendedBank(u8 portb, BusMaster master, int& bank_out) c
         bool antic_ext = (portb & 0x20) == 0;
         if ((master == BusMaster::CPU && cpu_ext) || (master == BusMaster::ANTIC && antic_ext)) {
             bank_out = (portb >> 2) & 0x03;
+            return true;
+        }
+        return false;
+    }
+
+    if (cfg_.memory_config == MemoryConfig::RAMBO_576K) {
+        // 576K (RAMBO/Compy 512 KB upgrade): bit 4 = 0 enables the bank for CPU and ANTIC;
+        // bits 2,3,5,6,7 select 1 of 32 banks
+        if ((portb & 0x10) == 0) {
+            bank_out = ((portb >> 2) & 0x03) | (((portb >> 5) & 0x07) << 2);
             return true;
         }
         return false;
@@ -247,7 +260,8 @@ u8 MemoryBus::read(u16 addr, BusMaster master) {
     const u8 portb = pia_ ? pia_->portB() : 0xFF;
     const bool os_en = (portb & 0x01) != 0;
     const bool basic_en = (portb & 0x02) == 0;
-    const bool selftest_en = os_en && ((portb & 0x80) == 0);
+    const bool selftest_en = os_en && ((portb & 0x80) == 0) &&
+                             !(cfg_.memory_config == MemoryConfig::RAMBO_576K && (portb & 0x10) == 0);
 
     // Self-Test ROM ($5000-$57FF -> maps to OS ROM $D000-$D7FF, offset $1000..$17FF)
     if (selftest_en && addr >= 0x5000 && addr < 0x5800 && os_rom_loaded_) {
@@ -303,7 +317,8 @@ void MemoryBus::write(u16 addr, u8 val, BusMaster master) {
     const u8 portb = pia_ ? pia_->portB() : 0xFF;
     const bool os_en = (portb & 0x01) != 0;
     const bool basic_en = (portb & 0x02) == 0;
-    const bool selftest_en = os_en && ((portb & 0x80) == 0);
+    const bool selftest_en = os_en && ((portb & 0x80) == 0) &&
+                             !(cfg_.memory_config == MemoryConfig::RAMBO_576K && (portb & 0x10) == 0);
 
     // Writes to enabled ROM regions are ignored
     if (selftest_en && addr >= 0x5000 && addr < 0x5800 && os_rom_loaded_) {

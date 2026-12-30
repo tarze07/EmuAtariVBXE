@@ -34,6 +34,37 @@ TEST(AtariHardwareTest, PortbBanking130XeAndRambo) {
     EXPECT_EQ(sys.bus().read(0x4000, BusMaster::CPU), 0x11);
 }
 
+TEST(AtariHardwareTest, PortbBankingRambo576kHas32Banks) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.memory_config = MemoryConfig::RAMBO_576K;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // 32 banks selected by PORTB bits 2,3,5,6,7 with bit 4 = 0 (OS on, BASIC off: bits 1..0 = 11)
+    std::vector<u8> portb_values;
+    for (int bank = 0; bank < 32; ++bank) {
+        u8 v = static_cast<u8>(0x03 | ((bank & 0x03) << 2) | (((bank >> 2) & 0x07) << 5));
+        portb_values.push_back(v);
+    }
+
+    sys.pia().write(0xD301, 0xFF);
+    sys.bus().cpuWrite(0x4000, 0xEE);  // base RAM marker
+    for (std::size_t i = 0; i < portb_values.size(); ++i) {
+        sys.pia().write(0xD301, portb_values[i]);
+        sys.bus().cpuWrite(0x4000, static_cast<u8>(i + 1));
+    }
+    // Every bank keeps its own value (no aliasing), for CPU and ANTIC
+    for (std::size_t i = 0; i < portb_values.size(); ++i) {
+        sys.pia().write(0xD301, portb_values[i]);
+        EXPECT_EQ(sys.bus().read(0x4000, BusMaster::CPU), static_cast<u8>(i + 1)) << "bank " << i;
+        EXPECT_EQ(sys.bus().read(0x4000, BusMaster::ANTIC), static_cast<u8>(i + 1)) << "bank " << i;
+    }
+    // Bit 4 = 1 -> main RAM again
+    sys.pia().write(0xD301, 0xFF);
+    EXPECT_EQ(sys.bus().read(0x4000, BusMaster::CPU), 0xEE);
+}
+
 TEST(AtariHardwareTest, PokeyRandomTimerIrqAndAudioOutput) {
     AtariSystem sys;
     SystemConfig cfg;

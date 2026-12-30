@@ -372,6 +372,9 @@ void DebugUi::render(AtariSystem& sys, DebugActions& actions, double current_fps
                 if (ImGui::MenuItem("320 KB (CompyShop)", nullptr, cfg.memory_config == MemoryConfig::COMPY_320K)) {
                     cfg.memory_config = MemoryConfig::COMPY_320K; actions.apply_system_config = true;
                 }
+                if (ImGui::MenuItem("576 KB (RAMBO 512K)", nullptr, cfg.memory_config == MemoryConfig::RAMBO_576K)) {
+                    cfg.memory_config = MemoryConfig::RAMBO_576K; actions.apply_system_config = true;
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Stereo POKEY ($D210)", nullptr, &cfg.stereo_pokey)) {
