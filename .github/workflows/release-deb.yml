@@ -12,28 +12,31 @@ permissions:
 jobs:
   build-deb:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [ arm64, armhf, amd64 ]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build Debian 12 Bookworm .deb packages (arm64, armhf, amd64)
+      - name: Build Debian 12 Bookworm .deb package (${{ matrix.arch }})
         run: |
           chmod +x scripts/build_rpi_deb.sh
-          ./scripts/build_rpi_deb.sh
+          ./scripts/build_rpi_deb.sh ${{ matrix.arch }}
 
-      - name: Verify generated .deb packages
+      - name: Verify generated .deb package (${{ matrix.arch }})
         run: |
-          for pkg in dist/*.deb; do
+          for pkg in dist/*_${{ matrix.arch }}.deb; do
             echo "=== Inspecting $pkg ==="
             dpkg-deb --info "$pkg"
             dpkg-deb --contents "$pkg"
           done
 
-      - name: Upload .deb packages as workflow artifacts
+      - name: Upload .deb package (${{ matrix.arch }})
         uses: actions/upload-artifact@v4
         with:
-          name: emu-atari-vbxe-debian-packages
-          path: dist/*.deb
+          name: emu-atari-vbxe-deb-${{ matrix.arch }}
+          path: dist/*_${{ matrix.arch }}.deb
 
   build-windows:
     runs-on: windows-latest
@@ -67,16 +70,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download Debian packages
+      - name: Download all release artifacts (Windows & Debian/RPi)
         uses: actions/download-artifact@v4
         with:
-          name: emu-atari-vbxe-debian-packages
-          path: release-assets
-
-      - name: Download Windows package
-        uses: actions/download-artifact@v4
-        with:
-          name: emu-atari-vbxe-windows-x64
+          pattern: emu-atari-vbxe-*
+          merge-multiple: true
           path: release-assets
 
       - name: List all release assets

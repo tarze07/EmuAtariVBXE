@@ -53,7 +53,7 @@ public:
     void installBuiltInVbxeDemo();
 
     // Output accessors
-    const std::array<u32, FB_WIDTH * FB_HEIGHT>& framebuffer() const { return framebuffer_; }
+    const std::vector<u32>& framebuffer() const { return framebuffer_; }
     void consumeAudioSamples(std::vector<i16>& out) { pokey_.consumeAudioSamples(out); }
     void consumeStereoAudioSamples(std::vector<i16>& out_interleaved);
     double targetFps() const;
@@ -85,7 +85,7 @@ private:
     Mos6502C cpu_;
     AtrDisk disk_;
 
-    std::array<u32, FB_WIDTH * FB_HEIGHT> framebuffer_{};
+    std::vector<u32> framebuffer_;
     u64 frame_count_ = 0;
 
     bool handleHleSio();

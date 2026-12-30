@@ -6,9 +6,9 @@ namespace atari {
 
 AtariSystem::AtariSystem()
     : antic_(bus_, gtia_),
-      cpu_(bus_) {
+      cpu_(bus_),
+      framebuffer_(FB_WIDTH * FB_HEIGHT, 0xFF000000u) {
     bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_, &pokey_right_, &cart_);
-    framebuffer_.fill(0xFF000000u);
 }
 
 bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
@@ -87,7 +87,7 @@ void AtariSystem::reset(bool cold) {
     pia_.write(0xD301, portb);
 
     cpu_.reset();
-    framebuffer_.fill(0xFF000000u);
+    std::fill(framebuffer_.begin(), framebuffer_.end(), 0xFF000000u);
     frame_count_ = 0;
 }
 
