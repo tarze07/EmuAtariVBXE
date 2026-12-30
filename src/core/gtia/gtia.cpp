@@ -487,6 +487,11 @@ void Gtia::renderColorClock(int cc, u8 an, bool hires_mode, bool xcolor, GtiaPix
         resolvePixel(pf_bits, pm_bits, 0, false, xcolor, 0, 0, px);
         out_hr[0] = out_hr[1] = out_hr[2] = out_hr[3] = px;
     }
+
+    for (int k = 0; k < 4; ++k) {
+        out_hr[k].raw_an = an;
+        out_hr[k].colpf3 = colpf_[3];
+    }
 }
 
 } // namespace atari

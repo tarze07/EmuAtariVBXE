@@ -486,3 +486,98 @@ TEST(VbxeTest, VbxeXdlAndBcbInspectorDecoders) {
     EXPECT_EQ(bcbs[1].mode_name, "HR4");
     EXPECT_FALSE(bcbs[1].has_next);
 }
+
+TEST(VbxeTest, AttributeMapResBitSwap) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = true;
+    ASSERT_TRUE(sys.initialize(cfg));
+    sys.vbxe().reset();
+
+    // Palette 1: $10=Red, $20=Green, $30=Blue, $40=Magenta
+    sys.bus().cpuWrite(0xD645, 1);
+    sys.bus().cpuWrite(0xD644, 0x10);
+    sys.bus().cpuWrite(0xD646, 0xFE); sys.bus().cpuWrite(0xD647, 0x00); sys.bus().cpuWrite(0xD648, 0x00);
+    sys.bus().cpuWrite(0xD644, 0x20);
+    sys.bus().cpuWrite(0xD646, 0x00); sys.bus().cpuWrite(0xD647, 0xFE); sys.bus().cpuWrite(0xD648, 0x00);
+    sys.bus().cpuWrite(0xD644, 0x30);
+    sys.bus().cpuWrite(0xD646, 0x00); sys.bus().cpuWrite(0xD647, 0x00); sys.bus().cpuWrite(0xD648, 0xFE);
+    sys.bus().cpuWrite(0xD644, 0x40);
+    sys.bus().cpuWrite(0xD646, 0xFE); sys.bus().cpuWrite(0xD647, 0x00); sys.bus().cpuWrite(0xD648, 0xFE);
+
+    // ANTIC Display List at $1000:
+    //   Line 0 (scanline 8): Mode F (HiRes) LMS $3000
+    //   Line 1 (scanline 9): Mode E (CCR 4-color) LMS $3100
+    //   JVB $1000
+    const u8 dl[] = {
+        0x4F, 0x00, 0x30,
+        0x4E, 0x00, 0x31,
+        0x41, 0x00, 0x10
+    };
+    for (std::size_t i = 0; i < sizeof(dl); ++i) sys.bus().ramByte(0x1000 + i) = dl[i];
+
+    // Mode F byte 0 at $3000 = 0b00_01_10_11 ($1B):
+    //   cc 48 (FB x=64..67): AN=4 (pair 00) -> PF0 ($10 Red)
+    //   cc 49 (FB x=68..71): AN=5 (pair 01) -> PF1 ($20 Green)
+    //   cc 50 (FB x=72..75): AN=6 (pair 10) -> PF2 ($30 Blue)
+    //   cc 51 (FB x=76..79): AN=7 (pair 11) -> COLPF3 ($40 Magenta)
+    sys.bus().ramByte(0x3000) = 0x1B;
+
+    // Mode E byte 0 at $3100 = 0b10_01_00_00 ($90):
+    //   cc 48: bits 10 -> AN=5 (pair 01) -> locally HiRes: left OFF (PF2=$30 Blue), right ON (PF1=$20 Green)
+    //   cc 49: bits 01 -> AN=4 (pair 00) -> locally HiRes: both OFF (PF2=$30 Blue)
+    sys.bus().ramByte(0x3100) = 0x90;
+
+    sys.antic().write(0xD402, 0x00);
+    sys.antic().write(0xD403, 0x10);
+    sys.antic().write(0xD400, 0x22); // DMACTL: DL + Normal PF
+    sys.gtia().write(0xD019, 0x40);  // COLPF3 = $40 (Magenta in Palette 1)
+    sys.gtia().write(0xD01A, 0x00);  // COLBK = $00
+
+    // Attribute Map at VRAM $03000 (step 160, cell height = 1 scanline via MAPATT):
+    // Both row 0 ($03000) and row 1 ($030A0) cell 0 have:
+    //   PF0=$10, PF1=$20, PF2=$30, CTRL = PF_PAL(1)<<6 | RES(1)<<2 = $44
+    for (u32 row_base : { 0x03000u, 0x030A0u }) {
+        sys.vbxe().writeVram(row_base + 0, 0x10);
+        sys.vbxe().writeVram(row_base + 1, 0x20);
+        sys.vbxe().writeVram(row_base + 2, 0x30);
+        sys.vbxe().writeVram(row_base + 3, 0x44); // PF_PAL=1, RES=1
+    }
+
+    // XDL at $0000: MAPON($08) | MAPADR($0200) | MAPPAR($0400) | END($8000) = $8608
+    // MAPPAR: hscrl=0, vscrl=0, width=8 SR px (field=7), height=1 scanline (field=0)
+    const u8 xdl[] = {
+        0x08, 0x86,
+        0x00, 0x30, 0x00, 0xA0, 0x00, // MAPADR=$3000, step=160
+        0x00, 0x00, 0x07, 0x00        // hscrl=0, vscrl=0, width=8 SR px (16 HR px), height=1 scanline
+    };
+    for (std::size_t i = 0; i < sizeof(xdl); ++i) sys.vbxe().writeVram(i, xdl[i]);
+
+    sys.bus().cpuWrite(0xD641, 0x00);
+    sys.bus().cpuWrite(0xD642, 0x00);
+    sys.bus().cpuWrite(0xD643, 0x00);
+    sys.bus().cpuWrite(0xD640, 0x03); // XDL_ENABLED | XCOLOR
+
+    sys.bus().ramByte(0x2000) = 0x4C;
+    sys.bus().ramByte(0x2001) = 0x00;
+    sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+
+    sys.runFrame();
+
+    const auto& fb = sys.framebuffer();
+    // Row 0 (Mode F locally swapped to CCR):
+    EXPECT_EQ(fb[0 * FB_WIDTH + 64], 0xFFFF0000u); // cc 48 (AN=4 -> PF0 Red)
+    EXPECT_EQ(fb[0 * FB_WIDTH + 68], 0xFF00FF00u); // cc 49 (AN=5 -> PF1 Green)
+    EXPECT_EQ(fb[0 * FB_WIDTH + 72], 0xFF0000FFu); // cc 50 (AN=6 -> PF2 Blue)
+    EXPECT_EQ(fb[0 * FB_WIDTH + 76], 0xFFFF00FFu); // cc 51 (AN=7 -> COLPF3 Magenta)
+
+    // Row 1 (Mode E locally swapped to HiRes):
+    // cc 48 has AN=5 (pair 01): left half (fx=64..65) OFF -> PF2 Blue, right half (fx=66..67) ON -> PF1 Green!
+    EXPECT_EQ(fb[1 * FB_WIDTH + 64], 0xFF0000FFu);
+    EXPECT_EQ(fb[1 * FB_WIDTH + 66], 0xFF00FF00u);
+    // cc 49 has AN=4 (pair 00): both halves OFF -> PF2 Blue
+    EXPECT_EQ(fb[1 * FB_WIDTH + 68], 0xFF0000FFu);
+    EXPECT_EQ(fb[1 * FB_WIDTH + 70], 0xFF0000FFu);
+}
+

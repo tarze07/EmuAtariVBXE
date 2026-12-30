@@ -5,21 +5,29 @@
 namespace atari {
 
 AtariSystem::AtariSystem()
-    : antic_(bus_, gtia_),
+    : sio_(pokey_, pia_, disk_, tape_),
+      antic_(bus_, gtia_),
       cpu_(bus_),
       framebuffer_(FB_WIDTH * FB_HEIGHT, 0xFF000000u) {
     bus_.attachDevices(&antic_, &gtia_, &pokey_, &pia_, &vbxe_, &pokey_right_, &cart_);
+    pokey_.setSeroutCallback([](void* ctx, u8 byte) {
+        static_cast<SioBus*>(ctx)->onSeroutByte(byte);
+    }, &sio_);
 }
 
-bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
+void AtariSystem::applyRuntimeConfig(const SystemConfig& cfg) {
     cfg_ = cfg;
-
     bus_.configure(cfg_);
     gtia_.configure(cfg_.video_standard);
     pokey_.configure(cfg_.video_standard, 44100);
     pokey_right_.configure(cfg_.video_standard, 44100);
+    sio_.configure(cfg_.video_standard);
     antic_.configure(cfg_.video_standard);
     vbxe_.configure(cfg_);
+}
+
+bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
+    applyRuntimeConfig(cfg);
 
     if (!cfg_.os_rom_path.empty()) {
         if (!loadOsRom(cfg_.os_rom_path)) {
@@ -54,12 +62,20 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
         }
     }
 
+    if (!cfg_.cas_path.empty()) {
+        if (!loadCas(cfg_.cas_path)) {
+            if (error_out) *error_out = "Failed to load CAS tape: " + cfg_.cas_path;
+            return false;
+        }
+    }
+
     if (!cfg_.xex_path.empty()) {
         if (!loadXex(cfg_.xex_path)) {
             if (error_out) *error_out = "Failed to load XEX file: " + cfg_.xex_path;
             return false;
         }
-    } else if (cfg_.os_rom_path.empty() && cfg_.atr_path.empty() && cfg_.cart_path.empty() && cfg_.vbxe_enabled) {
+    } else if (cfg_.os_rom_path.empty() && cfg_.atr_path.empty() &&
+               cfg_.cas_path.empty() && cfg_.cart_path.empty() && cfg_.vbxe_enabled) {
         installBuiltInVbxeDemo();
     }
 
@@ -76,6 +92,7 @@ void AtariSystem::reset(bool cold) {
     pia_.reset();
     vbxe_.reset();
     cart_.reset();
+    sio_.reset();
     antic_.reset();
 
     gtia_.setCartridgeRd5(cart_.rd5());
@@ -122,21 +139,43 @@ void AtariSystem::consumeStereoAudioSamples(std::vector<i16>& out_interleaved) {
 bool AtariSystem::loadOsRom(const std::string& path) {
     std::vector<u8> data;
     if (!readBinaryFile(path, data)) return false;
+    cfg_.os_rom_path = path;
     return bus_.loadOsRom(data);
 }
 
 bool AtariSystem::loadBasicRom(const std::string& path) {
     std::vector<u8> data;
     if (!readBinaryFile(path, data)) return false;
+    cfg_.basic_rom_path = path;
     return bus_.loadBasicRom(data);
 }
 
 bool AtariSystem::loadAtr(const std::string& path) {
-    return disk_.loadFromFile(path);
+    if (!disk_.loadFromFile(path)) return false;
+    cfg_.atr_path = path;
+    return true;
+}
+
+bool AtariSystem::loadAtrBytes(const std::vector<u8>& bytes) {
+    return disk_.loadFromBytes(bytes);
+}
+
+bool AtariSystem::loadCas(const std::string& path) {
+    if (!tape_.loadFromFile(path)) return false;
+    cfg_.cas_path = path;
+    sio_.rewindTape();
+    return true;
+}
+
+bool AtariSystem::loadCasBytes(const std::vector<u8>& bytes) {
+    if (!tape_.loadFromBytes(bytes)) return false;
+    sio_.rewindTape();
+    return true;
 }
 
 bool AtariSystem::loadCart(const std::string& path, std::string* error_out) {
     if (!cart_.loadFromFile(path, error_out)) return false;
+    cfg_.cart_path = path;
     gtia_.setCartridgeRd5(cart_.rd5());
     return true;
 }
@@ -259,8 +298,8 @@ bool AtariSystem::saveFramebufferPpm(const std::string& path, bool crop_visible)
 }
 
 bool AtariSystem::handleHleSio() {
-    // Intercept standard Atari OS / AltirraOS SIOV entry ($E459) for D1: when ATR is loaded
-    if (!disk_.isLoaded() || !cpu_.atInstructionBoundary() || cpu_.pc() != 0xE459) {
+    // Intercept standard Atari OS / AltirraOS SIOV entry ($E459) for D1: when HLE SIO is enabled
+    if (!cfg_.hle_sio || !disk_.isLoaded() || !cpu_.atInstructionBoundary() || cpu_.pc() != 0xE459) {
         return false;
     }
 
@@ -349,10 +388,12 @@ void AtariSystem::tickCycle() {
         cpu_.tickCycle();
     }
 
-    pokey_.tickCycle();
+    const bool spk = gtia_.speakerBit();
+    pokey_.tickCycle(spk);
     if (cfg_.stereo_pokey) {
-        pokey_right_.tickCycle();
+        pokey_right_.tickCycle(spk);
     }
+    sio_.tickCycle();
     vbxe_.tickCpuCycle();
 
     // Render the 2 color clocks of this machine cycle when inside active display (scanlines 8..247)

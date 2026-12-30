@@ -142,4 +142,55 @@ bool AtrDisk::writeSector(u16 sector_num, const std::vector<u8>& data) {
     return true;
 }
 
+bool CasTape::loadFromFile(const std::string& path) {
+    std::vector<u8> bytes;
+    if (!readBinaryFile(path, bytes)) return false;
+    return loadFromBytes(bytes);
+}
+
+bool CasTape::loadFromBytes(const std::vector<u8>& bytes) {
+    records_.clear();
+    if (bytes.size() < 8) return false;
+    if (!(bytes[0] == 'F' && bytes[1] == 'U' && bytes[2] == 'J' && bytes[3] == 'I')) {
+        return false;
+    }
+
+    u16 cur_baud = 600;
+    std::size_t pos = 0;
+    while (pos + 8 <= bytes.size()) {
+        char id[5] = {
+            static_cast<char>(bytes[pos + 0]),
+            static_cast<char>(bytes[pos + 1]),
+            static_cast<char>(bytes[pos + 2]),
+            static_cast<char>(bytes[pos + 3]),
+            '\0'
+        };
+        u16 len = static_cast<u16>(bytes[pos + 4] | (static_cast<u16>(bytes[pos + 5]) << 8));
+        u16 aux = static_cast<u16>(bytes[pos + 6] | (static_cast<u16>(bytes[pos + 7]) << 8));
+        pos += 8;
+        if (pos + len > bytes.size()) break;
+
+        if (id[0] == 'b' && id[1] == 'a' && id[2] == 'u' && id[3] == 'd') {
+            if (aux > 0) cur_baud = aux;
+        } else if (id[0] == 'd' && id[1] == 'a' && id[2] == 't' && id[3] == 'a') {
+            CasRecord rec;
+            rec.baud = cur_baud;
+            rec.irg_ms = aux;
+            rec.data.assign(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
+                            bytes.begin() + static_cast<std::ptrdiff_t>(pos + len));
+            records_.push_back(std::move(rec));
+        }
+        pos += len;
+    }
+    return !records_.empty();
+}
+
+void CasTape::unload() {
+    records_.clear();
+}
+
+void CasTape::rewind() {
+    // Cursor is maintained in SioBus; helper kept for API symmetry
+}
+
 } // namespace atari

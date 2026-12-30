@@ -350,3 +350,189 @@ TEST(AtariHardwareTest, WavWriterProducesValidRiffWaveHeader) {
                   (static_cast<u32>(bytes[42]) << 16) | (static_cast<u32>(bytes[43]) << 24);
     EXPECT_EQ(data_sz, samples.size() * sizeof(i16));
 }
+
+#include "core/system/config_ini.hpp"
+
+TEST(AtariHardwareTest, GtiaConsoleSpeakerMixesIntoPokeyAudio) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.stereo_pokey = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Keep all 4 POKEY audio channels completely silent
+    for (u16 r = 0xD201; r <= 0xD207; r += 2) {
+        sys.bus().cpuWrite(r, 0x00);
+    }
+
+    // Idle CPU loop so only GTIA speaker toggles drive audio
+    sys.bus().ramByte(0x2000) = 0x4C;
+    sys.bus().ramByte(0x2001) = 0x00;
+    sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+
+    // Toggle GTIA CONSOL ($D01F) bit 3 (console speaker) every 100 cycles
+    for (int i = 0; i < 20; ++i) {
+        sys.bus().cpuWrite(0xD01F, (i & 1) ? 0x08 : 0x00);
+        sys.runCycles(100);
+    }
+
+    std::vector<i16> samples;
+    sys.consumeAudioSamples(samples);
+    ASSERT_GT(samples.size(), 20u);
+
+    i16 max_abs = 0;
+    for (i16 s : samples) {
+        i16 a = (s < 0) ? static_cast<i16>(-s) : s;
+        if (a > max_abs) max_abs = a;
+    }
+    EXPECT_GT(max_abs, 500);
+}
+
+TEST(AtariHardwareTest, HardwareSio19200BaudDiskReadAndCasTape) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.hle_sio = false; // Pure hardware SIO bus
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Idle CPU so hardware SIO/POKEY state is driven directly by test
+    sys.bus().ramByte(0x2000) = 0x4C;
+    sys.bus().ramByte(0x2001) = 0x00;
+    sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+
+    // Build 4-sector SD ATR image with recognizable payload in sector 2
+    std::vector<u8> atr(16 + 4 * 128, 0);
+    atr[0] = 0x96; atr[1] = 0x02;
+    u32 paras = (4 * 128) / 16;
+    atr[2] = static_cast<u8>(paras & 0xFF);
+    atr[3] = static_cast<u8>((paras >> 8) & 0xFF);
+    atr[4] = 128; atr[5] = 0;
+    for (int i = 0; i < 128; ++i) {
+        atr[16 + 128 + i] = static_cast<u8>((i * 3 + 7) & 0xFF);
+    }
+    ASSERT_TRUE(sys.loadAtrBytes(atr));
+
+    // Enable POKEY SERIN IRQ (bit 5 = $20)
+    sys.bus().cpuWrite(0xD20E, 0x20);
+    // Assert PIA COMMAND line (PBCTL $D303 bit 3 = 0)
+    sys.bus().cpuWrite(0xD303, 0x34);
+    sys.runCycles(4);
+
+    // Send 5-byte D1: 'R' (Read sector 2) command frame over POKEY SEROUT ($D20D)
+    const u8 cmd_hdr[4] = { 0x31, 0x52, 0x02, 0x00 };
+    const u8 cmd_chk = SioBus::computeChecksum(cmd_hdr, 4);
+    for (u8 b : cmd_hdr) sys.bus().cpuWrite(0xD20D, b);
+    sys.bus().cpuWrite(0xD20D, cmd_chk);
+
+    // Deassert PIA COMMAND line (PBCTL bit 3 = 1)
+    sys.bus().cpuWrite(0xD303, 0x3C);
+
+    // Receive 'A', 'C', 128 sector bytes, and 1 checksum byte = 131 bytes via SERIN IRQ
+    std::vector<u8> rx;
+    rx.reserve(131);
+    for (int step = 0; step < 300000 && rx.size() < 131; ++step) {
+        sys.runCycles(10);
+        if ((sys.pokey().read(0xD20E) & 0x20) == 0) {
+            rx.push_back(sys.pokey().read(0xD20D));
+            // Acknowledge SERIN IRQ latch by toggling bit 5 in IRQEN
+            sys.bus().cpuWrite(0xD20E, 0x00);
+            sys.bus().cpuWrite(0xD20E, 0x20);
+        }
+    }
+
+    ASSERT_EQ(rx.size(), 131u);
+    EXPECT_EQ(rx[0], 'A');
+    EXPECT_EQ(rx[1], 'C');
+    for (int i = 0; i < 128; ++i) {
+        EXPECT_EQ(rx[2 + i], static_cast<u8>((i * 3 + 7) & 0xFF));
+    }
+    EXPECT_EQ(rx[130], SioBus::computeChecksum(rx.data() + 2, 128));
+
+    // Now test .CAS cassette loader + PIA MOTOR-gated streaming into POKEY SERIN
+    std::vector<u8> cas;
+    auto pushChunk = [&](const char id[4], u16 aux, const std::vector<u8>& payload) {
+        cas.insert(cas.end(), id, id + 4);
+        u16 len = static_cast<u16>(payload.size());
+        cas.push_back(static_cast<u8>(len & 0xFF));
+        cas.push_back(static_cast<u8>(len >> 8));
+        cas.push_back(static_cast<u8>(aux & 0xFF));
+        cas.push_back(static_cast<u8>(aux >> 8));
+        cas.insert(cas.end(), payload.begin(), payload.end());
+    };
+    pushChunk("FUJI", 0, { 'T', 'E', 'S', 'T' });
+    pushChunk("baud", 6000, {}); // Fast 6000 baud for quick test
+    pushChunk("data", 1, { 0x55, 0x55, 0xFC, 0x42 });
+
+    ASSERT_TRUE(sys.loadCasBytes(cas));
+    ASSERT_TRUE(sys.tape().isLoaded());
+    ASSERT_EQ(sys.tape().recordCount(), 1u);
+    EXPECT_EQ(sys.tape().records()[0].baud, 6000);
+
+    // Turn PIA MOTOR ON (PACTL $D302 bit 3 = 0)
+    sys.bus().cpuWrite(0xD302, 0x34);
+    std::vector<u8> cas_rx;
+    for (int step = 0; step < 20000 && cas_rx.size() < 4; ++step) {
+        sys.runCycles(50);
+        if ((sys.pokey().read(0xD20E) & 0x20) == 0) {
+            cas_rx.push_back(sys.pokey().read(0xD20D));
+            sys.bus().cpuWrite(0xD20E, 0x00);
+            sys.bus().cpuWrite(0xD20E, 0x20);
+        }
+    }
+    // Turn motor off
+    sys.bus().cpuWrite(0xD302, 0x3C);
+
+    ASSERT_EQ(cas_rx.size(), 4u);
+    EXPECT_EQ(cas_rx[0], 0x55);
+    EXPECT_EQ(cas_rx[1], 0x55);
+    EXPECT_EQ(cas_rx[2], 0xFC);
+    EXPECT_EQ(cas_rx[3], 0x42);
+}
+
+TEST(AtariHardwareTest, ConfigIniSaveAndLoadRoundTrip) {
+    const std::string ini_path = (std::filesystem::temp_directory_path() / "emu_atari_vbxe_test.ini").string();
+
+    SystemConfig saved;
+    saved.video_standard = VideoStandard::NTSC;
+    saved.memory_config = MemoryConfig::RAMBO_320K;
+    saved.basic_enabled = true;
+    saved.stereo_pokey = true;
+    saved.hle_sio = false;
+    saved.vbxe_enabled = true;
+    saved.vbxe_version = VbxeVersion::FX_1_24;
+    saved.vbxe_base = VbxeBase::D740;
+    saved.vbxe_rambo_core = true;
+    saved.scale = 3;
+    saved.fullscreen = true;
+    saved.crt_scanlines = true;
+    saved.scanline_alpha = 120;
+    saved.linear_filter = true;
+    saved.os_rom_path = "roms/altirraos.rom";
+    saved.basic_rom_path = "roms/basic.rom";
+
+    ASSERT_TRUE(saveConfigIni(ini_path, saved));
+
+    SystemConfig loaded;
+    ASSERT_TRUE(loadConfigIni(ini_path, loaded));
+    std::remove(ini_path.c_str());
+
+    EXPECT_EQ(loaded.video_standard, VideoStandard::NTSC);
+    EXPECT_EQ(loaded.memory_config, MemoryConfig::RAMBO_320K);
+    EXPECT_EQ(loaded.basic_enabled, true);
+    EXPECT_EQ(loaded.stereo_pokey, true);
+    EXPECT_EQ(loaded.hle_sio, false);
+    EXPECT_EQ(loaded.vbxe_enabled, true);
+    EXPECT_EQ(loaded.vbxe_version, VbxeVersion::FX_1_24);
+    EXPECT_EQ(loaded.vbxe_base, VbxeBase::D740);
+    EXPECT_EQ(loaded.vbxe_rambo_core, true);
+    EXPECT_EQ(loaded.scale, 3);
+    EXPECT_EQ(loaded.fullscreen, true);
+    EXPECT_EQ(loaded.crt_scanlines, true);
+    EXPECT_EQ(loaded.scanline_alpha, 120);
+    EXPECT_EQ(loaded.linear_filter, true);
+    EXPECT_EQ(loaded.os_rom_path, "roms/altirraos.rom");
+    EXPECT_EQ(loaded.basic_rom_path, "roms/basic.rom");
+}
+

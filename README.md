@@ -5,21 +5,22 @@ Natywny emulator **Atari XL/XE** z pełną, sprzętowo zgodną emulacją karty *
 ## Funkcjonalności
 
 * **MOS 6502C (SALLY):** cyklowa emulacja procesora z obsługą linii `HALT` (kradzież cykli DMA / `WSYNC`), `NMI`/`IRQ`, trybu BCD NMOS oraz nieudokumentowanych opkodów.
-* **Układy bazowe Atari:** `ANTIC` (Display List, wszystkie tryby `2..F`, `LMS`, `HSCROL`/`VSCROL`, `PMG DMA`, `WSYNC`, `DLI`/`VBI`), `GTIA` (Playfield, PMG, tryby GTIA 9/10/11, priorytety, kolizje, `RD5`/`TRIG3`, palety PAL/NTSC), `POKEY` + opcjonalne **Stereo POKEY** (`$D210–$D21F`, 2-kanałowy strumień stereo PCM), `PIA 6520` (`PORTA`/`PORTB`, bankowanie 130XE / RAMBO 320K).
+* **Układy bazowe Atari:** `ANTIC` (Display List, wszystkie tryby `2..F`, `LMS`, `HSCROL`/`VSCROL`, `PMG DMA`, `WSYNC`, `DLI`/`VBI`), `GTIA` (Playfield, PMG, tryby GTIA 9/10/11, priorytety, kolizje, `RD5`/`TRIG3`, **głośnik konsolowy `CONSOL` bit 3** miksowany w POKEY, palety PAL/NTSC), `POKEY` + opcjonalne **Stereo POKEY** (`$D210–$D21F`, 2-kanałowy strumień stereo PCM), `PIA 6520` (`PORTA`/`PORTB`, bankowanie 130XE / RAMBO 320K, linie `COMMAND` i `MOTOR`), **sprzętowa magistrala SIO 19200 baud** (`SERIN`/`SEROUT` `$D20D` + `COMMAND` dla `D1:`, z opcjonalnym przyspieszeniem HLE SIO `$E459`).
 * **VBXE FX 1.24 / FX 1.26:**
   * Konfigurowalny adres bazowy (`$D640` / `$D740`), wersja rdzenia (`FX 1.24` / `FX 1.26`) oraz tryb **RAMBO A-core** (współdzielenie 256 KB VRAM z `PORTB`).
   * `512 KB` VRAM oraz okna **MEMAC A** (`4/8/16/32 KB`, osobne flagi dostępu CPU/ANTIC) i **MEMAC B** (`$4000–$7FFF`, `16 KB`).
   * `4 × 256` palet RGB (7-bit DAC na kanał, Paleta 0 = standardowa paleta Atari).
-  * Silnik **XDL** (tryby Overlay: tekstowy 80-kolumnowy, `LR 160 px`, `SR 320 px`, `HR 640 px`, szerokości Narrow/Normal/Wide, `OVSCRL`) oraz **Attribute Map** (`8×1..32×32`, nadpisania PF0–PF2, palety, `CATT`, `P0..P3`).
+  * Silnik **XDL** (tryby Overlay: tekstowy 80-kolumnowy, `LR 160 px`, `SR 320 px`, `HR 640 px`, szerokości Narrow/Normal/Wide, `OVSCRL`) oraz **Attribute Map** (`8×1..32×32`, nadpisania PF0–PF2, palety, `CATT`, lokalny przełącznik **`RES` HiRes ↔ CCR**, `P0..P3`).
   * Mikser wideo GTIA + VBXE (`XCOLOR`, `NO_TRANS`, `TRANS15`, `OV_PRI`, `P0..P3`, sprzętowe kolizje `COLDETECT`/`COLMASK`).
   * **Blitter VBXE** (21-bajtowe bloki BCB, wszystkie 7 trybów `0..6` w tym 4-bitowy HR, maski `AND`/`XOR`, kolizje blittera, `ZOOM 1x..8x`, wzorce `PATTERN`, łańcuchy BCB, arbitraż 14 MHz i przerwania `IRQ`).
-* **Media, stany i eksport:** ładowanie ROM-ów Atari XL/XE OS i BASIC (w tym otwartego **AltirraOS**), plików binarnych `.XEX` (z pełną obsługą wielosegmentowego `INITAD` `$02E2` i `RUNAD` `$02E0`), obrazów dyskietek `.ATR` (HLE SIO), kartridży `.CAR` / `.ROM` (`8K`, `16K`, `Williams 64K`, `XEGS 32–128K`, `Atarimax 128K/1MB`, `SIC! 128–512K`), deterministyczny zapis/odczyt stanów `.avxs` (`F1`/`F10`, `--save-state`/`--load-state`), nagrywanie audio `.WAV` 16-bit 44.1 kHz stereo (`--dump-wav` / przycisk w UI) oraz zrzuty ekranu `.PPM` (`F11` / `--dump-ppm`).
-* **Sterowanie i debugger live (Dear ImGui, `F12`):**
+* **Media, stany, konfiguracja i eksport:** ładowanie ROM-ów Atari XL/XE OS i BASIC (w tym otwartego **AltirraOS**), plików binarnych `.XEX` (z pełną obsługą wielosegmentowego `INITAD` `$02E2` i `RUNAD` `$02E0`), obrazów dyskietek `.ATR` (HLE SIO oraz sprzętowy SIO 19200 baud), **taśm magnetofonowych `.CAS`** (`FUJI`/`baud`/`data` sterowane linią PIA `MOTOR`), kartridży `.CAR` / `.ROM` (`8K`, `16K`, `Williams 64K`, `XEGS 32–128K`, `Atarimax 128K/1MB`, `SIC! 128–512K`), zapis/odczyt konfiguracji **`emu_atari_vbxe.ini`** (`--config`), deterministyczny zapis/odczyt stanów `.avxs` (`F1`/`F10`, `--save-state`/`--load-state`), nagrywanie audio `.WAV` 16-bit 44.1 kHz stereo (`--dump-wav` / menu `File`) oraz zrzuty ekranu `.PPM` (`F11` / `--dump-ppm`).
+* **Interfejs GUI, wideo i debugger live (Dear ImGui):**
+  * Górny pasek menu (`File`, `System`, `VBXE`, `Video`, `Debug`, przełączany `Alt+M`) oraz wbudowana wieloplatformowa przeglądarka plików (`.XEX`, `.ATR`, `.CAS`, `.CAR`/`.ROM`, ROM-y OS/BASIC, `.avxs`).
+  * Przełączanie w locie (bez restartu): PAL/NTSC, pamięć 64K/128K/320K, BASIC, Stereo POKEY, HLE/Hardware SIO, wersja i adres bazowy VBXE (`FX 1.24`/`1.26`, `$D640`/`$D740`, RAMBO A-core).
+  * Tryb pełnoekranowy (**`Alt+Enter`**, `--fullscreen`), nakładka **CRT Scanlines** (`--scanlines` + suwak przezroczystości) oraz wybór filtrowania **Nearest (pixel-perfect) / Linear**.
   * Obsługa klawiatury Atari, joysticka oraz padów USB/Bluetooth (`SDL_GameController`).
-  * Sterowanie wykonaniem: Pauza/Wznów (`F6`), Krok instrukcji (`F7`), Krok skanlinii (`F8`), Krok ramki (`F9`), Reset (`F5`), Quick Save/Load (`F1`/`F10`).
-  * Rejestry **6502C** + pełny 256-opkodowy disassembler.
-  * **VBXE FX Inspector:** rejestry, aktywne mapowanie **MEMAC A/B**, dekoder listy **XDL**, dekoder łańcucha **Blitter BCB**, wizualny podgląd `4 × 256` palet oraz podgląd hex `512 KB` VRAM.
-* **Weryfikacja i CI:** zestaw **24 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test** oraz deterministyczny test cyklowy Save State) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
+  * Debugger (`F12`): Pauza/Wznów (`F6`), Krok instrukcji (`F7`), Krok skanlinii (`F8`), Krok ramki (`F9`), Reset (`F5`), Quick Save/Load (`F1`/`F10`), rejestry **6502C** + pełny 256-opkodowy disassembler oraz **VBXE FX Inspector** (rejestry, MEMAC A/B, dekoder XDL, dekoder BCB, palety `4 × 256`, hex `512 KB` VRAM).
+* **Weryfikacja i CI:** zestaw **28 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test**, deterministyczny test Save State, VBXE AttrMap `RES`, sprzętowy SIO 19200 baud + `.CAS`, głośnik GTIA i `config.ini`) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Budowanie (Linux / macOS / Windows)
 
@@ -34,17 +35,18 @@ ctest --test-dir build --output-on-failure
 ## Uruchamianie
 
 ```bash
-# Uruchomienie wbudowanego dema VBXE z otwartym debuggerem (F12 przełącza nakładkę)
-./build/emu_atari_vbxe --debug
+# Uruchomienie wbudowanego dema VBXE z nakładką CRT Scanlines i debuggerem (F12)
+./build/emu_atari_vbxe --scanlines --debug
 
 # Uruchomienie z OS ROM / AltirraOS, programem .XEX i Stereo POKEY
 ./build/emu_atari_vbxe --os altirraos.rom --xex demo_vbxe.xex --stereo --vbxe-ver 1.26 --vbxe-base d640
 
-# Uruchomienie kartridża .CAR/.ROM
+# Uruchomienie kartridża .CAR/.ROM lub taśmy magnetofonowej .CAS (sprzętowy SIO)
 ./build/emu_atari_vbxe --os atarixl.rom --cart game.car
+./build/emu_atari_vbxe --os atarixl.rom --cas game.cas --no-hle-sio
 
-# Tryb FX 1.24 pod $D740 z RAMBO A-core i dyskietką .ATR
-./build/emu_atari_vbxe --os atarixl.rom --atr disk.atr --vbxe-ver 1.24 --vbxe-base d740 --rambo
+# Tryb FX 1.24 pod $D740 z RAMBO A-core, dyskietką .ATR i pełnym ekranem
+./build/emu_atari_vbxe --os atarixl.rom --atr disk.atr --vbxe-ver 1.24 --vbxe-base d740 --rambo --fullscreen
 
 # Test wydajności, zapisu stanu, WAV i zrzutu klatki w trybie headless
 ./build/emu_atari_vbxe --headless 60 --dump-ppm frame.ppm --dump-wav audio.wav --save-state state.avxs
@@ -54,18 +56,18 @@ ctest --test-dir build --output-on-failure
 
 Gotowe paczki dostępne są w zakładce [Releases](https://github.com/tarze07/EmuAtariVBXE/releases):
 
-* **`emu-atari-vbxe-0.4.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
-* **`emu-atari-vbxe_0.4.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.4.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.4.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
+* **`emu-atari-vbxe-0.5.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
+* **`emu-atari-vbxe_0.5.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.5.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.5.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
 
 ### Uruchamianie na Windows (10 / 11 x64)
 
-1. Pobierz i rozpakuj `emu-atari-vbxe-0.4.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
+1. Pobierz i rozpakuj `emu-atari-vbxe-0.5.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
 2. Uruchom `emu_atari_vbxe.exe` (lub `Run_Debug.bat`, aby otworzyć od razu z panelem debuggera VBXE `F12`), albo z PowerShell/CMD:
 
 ```powershell
-.\emu_atari_vbxe.exe --os altirraos.rom --xex demo_vbxe.xex --stereo
+.\emu_atari_vbxe.exe --os altirraos.rom --xex demo_vbxe.xex --stereo --scanlines
 ```
 
 Samodzielne zbudowanie na Windows (Visual Studio 2022 / CMake — SDL2, Dear ImGui i GoogleTest pobierają się automatycznie):
@@ -81,12 +83,12 @@ cpack --config build\CPackConfig.cmake -C Release -B dist
 
 ```bash
 # 64-bit Raspberry Pi OS (arm64)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.4.0_arm64.deb
-sudo apt install ./emu-atari-vbxe_0.4.0_arm64.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.5.0_arm64.deb
+sudo apt install ./emu-atari-vbxe_0.5.0_arm64.deb
 
 # 32-bit Raspberry Pi OS (armhf)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.4.0_armhf.deb
-sudo apt install ./emu-atari-vbxe_0.4.0_armhf.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.5.0_armhf.deb
+sudo apt install ./emu-atari-vbxe_0.5.0_armhf.deb
 
 # Uruchomienie (również z menu Gry / Emulator)
 emu_atari_vbxe

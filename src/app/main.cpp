@@ -1,5 +1,8 @@
+#ifndef SDL_MAIN_HANDLED
 #define SDL_MAIN_HANDLED
+#endif
 #include <SDL.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +11,7 @@
 #include <thread>
 #include <vector>
 #include "core/system/atari_system.hpp"
+#include "core/system/config_ini.hpp"
 #include "core/media/wav_writer.hpp"
 #include "app/debug_ui.hpp"
 
@@ -18,29 +22,35 @@ void printUsage(const char* prog) {
         << "EmuAtariVBXE - Atari XL/XE + VBXE (FX 1.24 / FX 1.26) Emulator\n"
         << "Usage: " << prog << " [options]\n\n"
         << "Options:\n"
+        << "  --config <file>         Load/save INI config file (default: emu_atari_vbxe.ini)\n"
         << "  --os <file>             Load 16 KB Atari XL/XE OS ROM (or AltirraOS)\n"
         << "  --basic <file>          Load 8 KB Atari BASIC ROM\n"
         << "  --xex <file>            Load Atari .XEX executable\n"
         << "  --atr <file>            Mount Atari .ATR disk image (D1:)\n"
+        << "  --cas <file>            Mount Atari .CAS cassette tape\n"
         << "  --cart <file>           Insert Atari .CAR or 8KB/16KB .ROM cartridge\n"
         << "  --load-state <file>     Restore saved emulator state (.avxs) on startup\n"
         << "  --save-state <file>     Save state (.avxs) after --headless run (or F1 path)\n"
         << "  --pal                   PAL video standard (default, 49.86 Hz)\n"
         << "  --ntsc                  NTSC video standard (59.92 Hz)\n"
         << "  --stereo                Enable Stereo POKEY ($D210-$D21F right channel)\n"
+        << "  --no-hle-sio            Disable HLE SIO ($E459), use hardware 19200 baud SIO only\n"
         << "  --vbxe-ver <1.24|1.26>  VBXE FX core revision (default: 1.26)\n"
         << "  --vbxe-base <d640|d740> VBXE register base address (default: d640)\n"
         << "  --rambo                 Enable VBXE RAMBO A-core (256 KB shared VRAM)\n"
         << "  --no-vbxe               Disable VBXE hardware\n"
         << "  --basic-on              Enable BASIC on boot (do not hold Option)\n"
         << "  --scale <1..4>          Window scale factor (default: 2)\n"
-        << "  --debug                 Open with live 6502/VBXE debugger overlay visible\n"
+        << "  --fullscreen            Start in fullscreen mode (Alt+Enter toggles)\n"
+        << "  --scanlines             Enable CRT scanlines overlay\n"
+        << "  --debug                 Open with live 6502/VBXE debugger windows visible\n"
         << "  --headless <frames>     Run N frames headless and print framebuffer hash\n"
         << "  --dump-ppm <file>       Save final framebuffer as PPM image\n"
         << "  --dump-wav <file>       Record 16-bit 44.1 kHz stereo POKEY audio to WAV\n"
         << "  --help                  Show this help message\n\n"
         << "Controls:\n"
         << "  Arrow keys / Gamepad    Joystick 0 + Fire (R-Ctrl or Gamepad A/B)\n"
+        << "  Alt+Enter / Alt+M       Toggle Fullscreen / Toggle Menu Bar\n"
         << "  F1 / F10                Quick Save / Quick Load state (.avxs)\n"
         << "  F2 / F3 / F4            START / SELECT / OPTION\n"
         << "  F5                      Cold Reset\n"
@@ -125,11 +135,47 @@ SDL_GameController* openFirstGamepad() {
     return nullptr;
 }
 
+std::string buildWindowTitle(const atari::SystemConfig& cfg) {
+    std::string title = "EmuAtariVBXE - Atari XL/XE";
+    if (cfg.vbxe_enabled) {
+        title += (cfg.vbxe_version == atari::VbxeVersion::FX_1_26) ? " + VBXE FX 1.26" : " + VBXE FX 1.24";
+        if (cfg.vbxe_rambo_core) title += " (RAMBO)";
+    }
+    if (cfg.stereo_pokey) title += " [Stereo]";
+    title += (cfg.video_standard == atari::VideoStandard::PAL) ? " [PAL]" : " [NTSC]";
+    return title;
+}
+
+SDL_Texture* createScanlineTexture(SDL_Renderer* renderer) {
+    constexpr int kScanH = atari::FB_HEIGHT * 2; // 480 lines: alternating transparent & dark scanline
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                         SDL_TEXTUREACCESS_STATIC, 2, kScanH);
+    if (!tex) return nullptr;
+    std::vector<atari::u32> pixels(2 * kScanH, 0x00000000u);
+    for (int y = 0; y < kScanH; ++y) {
+        atari::u32 c = (y & 1) ? 0xFF000000u : 0x00000000u;
+        pixels[y * 2 + 0] = c;
+        pixels[y * 2 + 1] = c;
+    }
+    SDL_UpdateTexture(tex, nullptr, pixels.data(), 2 * static_cast<int>(sizeof(atari::u32)));
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    return tex;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
+    std::string config_path = "emu_atari_vbxe.ini";
+    // Pre-scan for --config so INI loads before CLI overrides
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--config") {
+            config_path = argv[i + 1];
+        }
+    }
+
     atari::SystemConfig cfg;
-    int scale = 2;
+    atari::loadConfigIni(config_path, cfg);
+
     int headless_frames = 0;
     bool start_debug = false;
     std::string dump_ppm_path;
@@ -151,6 +197,8 @@ int main(int argc, char* argv[]) {
         if (arg == "--help" || arg == "-h") {
             printUsage(argv[0]);
             return 0;
+        } else if (arg == "--config") {
+            config_path = needVal(arg);
         } else if (arg == "--os") {
             cfg.os_rom_path = needVal(arg);
         } else if (arg == "--basic") {
@@ -159,6 +207,8 @@ int main(int argc, char* argv[]) {
             cfg.xex_path = needVal(arg);
         } else if (arg == "--atr") {
             cfg.atr_path = needVal(arg);
+        } else if (arg == "--cas") {
+            cfg.cas_path = needVal(arg);
         } else if (arg == "--cart") {
             cfg.cart_path = needVal(arg);
         } else if (arg == "--load-state") {
@@ -172,6 +222,8 @@ int main(int argc, char* argv[]) {
             cfg.video_standard = atari::VideoStandard::NTSC;
         } else if (arg == "--stereo") {
             cfg.stereo_pokey = true;
+        } else if (arg == "--no-hle-sio") {
+            cfg.hle_sio = false;
         } else if (arg == "--vbxe-ver") {
             std::string v = needVal(arg);
             if (v == "1.24") cfg.vbxe_version = atari::VbxeVersion::FX_1_24;
@@ -196,7 +248,11 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--basic-on") {
             cfg.basic_enabled = true;
         } else if (arg == "--scale") {
-            scale = std::max(1, std::min(4, std::stoi(needVal(arg))));
+            cfg.scale = std::clamp(std::stoi(needVal(arg)), 1, 4);
+        } else if (arg == "--fullscreen") {
+            cfg.fullscreen = true;
+        } else if (arg == "--scanlines") {
+            cfg.crt_scanlines = true;
         } else if (arg == "--debug") {
             start_debug = true;
         } else if (arg == "--headless") {
@@ -288,21 +344,19 @@ int main(int argc, char* argv[]) {
     constexpr int kCropW = 672;
     constexpr int kCropH = atari::FB_HEIGHT;
 
-    const int win_w = kCropW * scale;
-    const int win_h = kCropH * 2 * scale;
+    const int win_w = kCropW * sys.config().scale;
+    const int win_h = kCropH * 2 * sys.config().scale;
 
-    std::string title = "EmuAtariVBXE - Atari XL/XE";
-    if (cfg.vbxe_enabled) {
-        title += (cfg.vbxe_version == atari::VbxeVersion::FX_1_26) ? " + VBXE FX 1.26" : " + VBXE FX 1.24";
-        if (cfg.vbxe_rambo_core) title += " (RAMBO)";
+    Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
+    if (sys.config().fullscreen) {
+        win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
-    if (cfg.stereo_pokey) title += " [Stereo]";
 
     SDL_Window* window = SDL_CreateWindow(
-        title.c_str(),
+        buildWindowTitle(sys.config()).c_str(),
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         win_w, win_h,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN
+        win_flags
     );
     if (!window) {
         std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
@@ -323,10 +377,14 @@ int main(int argc, char* argv[]) {
         atari::FB_WIDTH,
         atari::FB_HEIGHT
     );
+    SDL_SetTextureScaleMode(texture, sys.config().linear_filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+
+    SDL_Texture* scanline_tex = createScanlineTexture(renderer);
 
     atari::DebugUi debug_ui;
     debug_ui.init(window, renderer);
     debug_ui.setVisible(start_debug);
+    debug_ui.setMenuVisible(!sys.config().fullscreen);
     atari::DebugActions dbg_actions{};
 
     atari::WavWriter wav_rec;
@@ -346,13 +404,13 @@ int main(int argc, char* argv[]) {
         SDL_PauseAudioDevice(audio_dev, 0);
     }
 
-    const double frame_ms = 1000.0 / sys.targetFps();
     double measured_fps = sys.targetFps();
     std::vector<atari::i16> audio_samples;
     bool running = true;
 
     while (running) {
         auto frame_start = std::chrono::steady_clock::now();
+        const double frame_ms = 1000.0 / sys.targetFps();
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -366,7 +424,12 @@ int main(int argc, char* argv[]) {
                 gamepad = openFirstGamepad();
             } else if (ev.type == SDL_KEYDOWN) {
                 SDL_Keycode sym = ev.key.keysym.sym;
-                if (sym == SDLK_ESCAPE) {
+                bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
+                if (alt_held && (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)) {
+                    dbg_actions.toggle_fullscreen = true;
+                } else if (alt_held && sym == SDLK_m) {
+                    debug_ui.toggleMenu();
+                } else if (sym == SDLK_ESCAPE && !debug_ui.wantsKeyboard()) {
                     running = false;
                 } else if (sym == SDLK_F1) {
                     dbg_actions.save_state = true;
@@ -374,6 +437,7 @@ int main(int argc, char* argv[]) {
                     dbg_actions.load_state = true;
                 } else if (sym == SDLK_F12) {
                     debug_ui.toggle();
+                    if (debug_ui.isVisible()) debug_ui.setMenuVisible(true);
                 } else if (sym == SDLK_F5) {
                     dbg_actions.cold_reset = true;
                 } else if (sym == SDLK_F6) {
@@ -402,31 +466,114 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (dbg_actions.quit_requested) {
+            running = false;
+            break;
+        }
+
+        // Handle file opened via built-in ImGui File Browser
+        if (dbg_actions.pending_file_kind != atari::FileActionKind::None) {
+            const std::string p = dbg_actions.pending_file_path;
+            bool ok = false;
+            switch (dbg_actions.pending_file_kind) {
+                case atari::FileActionKind::OpenXex:
+                    ok = sys.loadXex(p);
+                    dbg_actions.status_message = ok ? "Loaded XEX" : "Failed to load XEX";
+                    break;
+                case atari::FileActionKind::MountAtr:
+                    ok = sys.loadAtr(p);
+                    dbg_actions.status_message = ok ? "Mounted ATR (D1:)" : "Failed to mount ATR";
+                    break;
+                case atari::FileActionKind::MountCas:
+                    ok = sys.loadCas(p);
+                    dbg_actions.status_message = ok ? "Mounted CAS tape" : "Failed to mount CAS";
+                    break;
+                case atari::FileActionKind::InsertCart:
+                    ok = sys.loadCart(p);
+                    if (ok) sys.reset(true);
+                    dbg_actions.status_message = ok ? "Inserted Cartridge" : "Unsupported CAR/ROM";
+                    break;
+                case atari::FileActionKind::LoadOsRom:
+                    ok = sys.loadOsRom(p);
+                    if (ok) sys.reset(true);
+                    dbg_actions.status_message = ok ? "Loaded OS ROM" : "Invalid 16KB OS ROM";
+                    break;
+                case atari::FileActionKind::LoadBasicRom:
+                    ok = sys.loadBasicRom(p);
+                    if (ok) sys.reset(true);
+                    dbg_actions.status_message = ok ? "Loaded BASIC ROM" : "Invalid 8KB BASIC ROM";
+                    break;
+                case atari::FileActionKind::LoadState:
+                    ok = sys.loadStateFile(p);
+                    dbg_actions.status_message = ok ? "Loaded Save State" : "Invalid .avxs file";
+                    break;
+                default:
+                    break;
+            }
+            dbg_actions.pending_file_kind = atari::FileActionKind::None;
+            dbg_actions.pending_file_path.clear();
+        }
+
+        if (dbg_actions.apply_system_config) {
+            sys.applyRuntimeConfig(sys.config());
+            SDL_SetWindowTitle(window, buildWindowTitle(sys.config()).c_str());
+            dbg_actions.apply_system_config = false;
+        }
+        if (dbg_actions.toggle_fullscreen) {
+            bool fs = !sys.config().fullscreen;
+            sys.mutableConfig().fullscreen = fs;
+            SDL_SetWindowFullscreen(window, fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+            debug_ui.setMenuVisible(!fs);
+            dbg_actions.toggle_fullscreen = false;
+        }
+        if (dbg_actions.apply_video_settings) {
+            SDL_SetTextureScaleMode(texture, sys.config().linear_filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+            if (!sys.config().fullscreen) {
+                SDL_SetWindowSize(window, kCropW * sys.config().scale, kCropH * 2 * sys.config().scale);
+            }
+            dbg_actions.apply_video_settings = false;
+        }
+        if (dbg_actions.save_config) {
+            bool ok = atari::saveConfigIni(config_path, sys.config());
+            dbg_actions.status_message = ok ? ("Saved " + config_path) : "Failed to save INI";
+            dbg_actions.save_config = false;
+        }
         if (dbg_actions.cold_reset) {
             sys.reset(true);
+            dbg_actions.status_message = "Cold Reset";
             dbg_actions.cold_reset = false;
         }
+        if (dbg_actions.warm_reset) {
+            sys.reset(false);
+            dbg_actions.status_message = "Warm Reset";
+            dbg_actions.warm_reset = false;
+        }
         if (dbg_actions.save_state) {
-            sys.saveStateFile(save_state_path);
+            bool ok = sys.saveStateFile(save_state_path);
+            dbg_actions.status_message = ok ? ("Saved " + save_state_path) : "Save State failed";
             dbg_actions.save_state = false;
         }
         if (dbg_actions.load_state) {
-            sys.loadStateFile(save_state_path);
+            bool ok = sys.loadStateFile(save_state_path);
+            dbg_actions.status_message = ok ? ("Loaded " + save_state_path) : "Load State failed";
             dbg_actions.load_state = false;
         }
         if (dbg_actions.toggle_wav_rec) {
             if (wav_rec.isOpen()) {
                 wav_rec.close();
                 dbg_actions.wav_recording = false;
+                dbg_actions.status_message = "WAV Recording stopped";
             } else {
                 const std::string wp = dump_wav_path.empty() ? "recording.wav" : dump_wav_path;
                 dbg_actions.wav_recording = wav_rec.open(wp, 44100, 2);
+                dbg_actions.status_message = dbg_actions.wav_recording ? ("Recording " + wp) : "WAV open failed";
             }
             dbg_actions.toggle_wav_rec = false;
         }
         if (dbg_actions.save_screenshot) {
             const std::string out_path = dump_ppm_path.empty() ? "screenshot.ppm" : dump_ppm_path;
-            sys.saveFramebufferPpm(out_path);
+            bool ok = sys.saveFramebufferPpm(out_path);
+            dbg_actions.status_message = ok ? ("Saved " + out_path) : "Screenshot failed";
             dbg_actions.save_screenshot = false;
         }
 
@@ -443,7 +590,6 @@ int main(int argc, char* argv[]) {
             if (ks[SDL_SCANCODE_RIGHT]) joy0 &= ~0x08;
             bool fire0 = ks[SDL_SCANCODE_RCTRL] != 0;
 
-            // Merge SDL Gamepad input if connected
             if (gamepad) {
                 constexpr int kDeadzone = 10000;
                 int ax = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX);
@@ -502,21 +648,29 @@ int main(int argc, char* argv[]) {
 
         int rw = 0, rh = 0;
         SDL_GetRendererOutputSize(renderer, &rw, &rh);
+        const int top_margin = debug_ui.isMenuVisible() ? 20 : 0;
+        const int avail_h = std::max(rh - top_margin, 1);
+
         double target_aspect = static_cast<double>(kCropW) / static_cast<double>(kCropH * 2);
         SDL_Rect dst_rect{};
-        if (static_cast<double>(rw) / std::max(rh, 1) > target_aspect) {
-            dst_rect.h = rh;
-            dst_rect.w = static_cast<int>(rh * target_aspect);
+        if (static_cast<double>(rw) / static_cast<double>(avail_h) > target_aspect) {
+            dst_rect.h = avail_h;
+            dst_rect.w = static_cast<int>(avail_h * target_aspect);
             dst_rect.x = (rw - dst_rect.w) / 2;
-            dst_rect.y = 0;
+            dst_rect.y = top_margin;
         } else {
             dst_rect.w = rw;
             dst_rect.h = static_cast<int>(rw / target_aspect);
             dst_rect.x = 0;
-            dst_rect.y = (rh - dst_rect.h) / 2;
+            dst_rect.y = top_margin + (avail_h - dst_rect.h) / 2;
         }
         SDL_Rect src_rect{kCropX, 0, kCropW, kCropH};
         SDL_RenderCopy(renderer, texture, &src_rect, &dst_rect);
+
+        if (sys.config().crt_scanlines && scanline_tex) {
+            SDL_SetTextureAlphaMod(scanline_tex, static_cast<Uint8>(std::clamp(sys.config().scanline_alpha, 0, 220)));
+            SDL_RenderCopy(renderer, scanline_tex, nullptr, &dst_rect);
+        }
 
         debug_ui.render(sys, dbg_actions, measured_fps);
         SDL_RenderPresent(renderer);
@@ -533,6 +687,7 @@ int main(int argc, char* argv[]) {
 
     wav_rec.close();
     debug_ui.shutdown();
+    if (scanline_tex) SDL_DestroyTexture(scanline_tex);
     if (gamepad) SDL_GameControllerClose(gamepad);
     if (audio_dev != 0) SDL_CloseAudioDevice(audio_dev);
     SDL_DestroyTexture(texture);

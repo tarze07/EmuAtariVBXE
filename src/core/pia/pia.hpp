@@ -17,6 +17,10 @@ public:
     u8 portB() const;
     u8 portA() const;
 
+    // Hardware SIO control lines: CB2 (PBCTL bit 3) = COMMAND (active low), CA2 (PACTL bit 3) = MOTOR (active low)
+    bool commandLineAsserted() const { return (pbctl_ & 0x08) == 0; }
+    bool motorLineOn() const { return (pactl_ & 0x08) == 0; }
+
     // Input state (active low bits: 0=up, 1=down, 2=left, 3=right)
     void setJoystick(int port, u8 dir_mask_active_low);
 

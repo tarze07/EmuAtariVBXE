@@ -25,6 +25,8 @@ void Pokey::reset() {
     irqst_ = 0xFF;
     skctl_ = 0x03;
     kbcode_ = 0xFF;
+    serin_ = 0xFF;
+    gtia_speaker_ = false;
     key_down_ = false;
     shift_down_ = false;
     pot_count_.fill(0);
@@ -63,7 +65,7 @@ u8 Pokey::read(u16 addr) {
             }
             return static_cast<u8>((poly17_ >> 9) & 0xFF);
         case 0x0D: // SERIN
-            return 0xFF;
+            return serin_;
         case 0x0E: // IRQST
             return irqst_;
         case 0x0F: { // SKSTAT
@@ -105,7 +107,10 @@ void Pokey::write(u16 addr, u8 val) {
             pot_cycle_div_ = 0;
             break;
         case 0x0D: // SEROUT
-            // Trigger serial output needed/complete IRQs immediately in simple mode
+            if (serout_cb_) {
+                serout_cb_(serout_ctx_, val);
+            }
+            // Signal serial output buffer empty (bit 4) and complete (bit 3)
             if (irqen_ & 0x10) irqst_ &= ~0x10;
             if (irqen_ & 0x08) irqst_ &= ~0x08;
             break;
@@ -220,6 +225,19 @@ void Pokey::clockChannel(int idx) {
     if (idx == 3 && (irqen_ & 0x04)) irqst_ &= ~0x04;
 }
 
+void Pokey::receiveSerialByte(u8 byte) {
+    serin_ = byte;
+    if (irqen_ & 0x20) {
+        irqst_ &= ~0x20; // Serial input data ready IRQ
+    }
+}
+
+void Pokey::signalSerialOutputComplete() {
+    if (irqen_ & 0x08) {
+        irqst_ &= ~0x08;
+    }
+}
+
 float Pokey::computeCurrentOutput() const {
     int sum = 0;
     for (int i = 0; i < 4; ++i) {
@@ -238,11 +256,16 @@ float Pokey::computeCurrentOutput() const {
             if (out) sum += vol;
         }
     }
-    // Max sum = 60 (4 * 15)
-    return static_cast<float>(sum) / 60.0f;
+    // Max POKEY sum = 60 (4 * 15); mix GTIA console speaker (~25% level)
+    float pokey_level = static_cast<float>(sum) / 60.0f;
+    if (gtia_speaker_) {
+        pokey_level += 0.25f;
+    }
+    return pokey_level;
 }
 
-void Pokey::tickCycle() {
+void Pokey::tickCycle(bool gtia_speaker) {
+    gtia_speaker_ = gtia_speaker;
     bool poly_run = (skctl_ & 0x03) != 0;
     if (poly_run) {
         stepPolys();

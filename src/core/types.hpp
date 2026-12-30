@@ -46,11 +46,20 @@ struct SystemConfig {
     MemoryConfig memory_config = MemoryConfig::XE_128K;
     bool basic_enabled = false;   // Option key held on boot disables BASIC
     bool stereo_pokey = false;
+    bool hle_sio = true;          // Fast HLE SIO ($E459) in addition to hardware SIO ($D20D)
+
+    // Display & UI preferences (persisted in config.ini)
+    int scale = 2;
+    bool fullscreen = false;
+    bool crt_scanlines = false;
+    int scanline_alpha = 90;
+    bool linear_filter = false;
 
     std::string os_rom_path;
     std::string basic_rom_path;
     std::string xex_path;
     std::string atr_path;
+    std::string cas_path;
     std::string cart_path;
 };
 
@@ -96,6 +105,8 @@ struct GtiaPixel {
     bool hires_on = false;// True when foreground bit=1 in hires mode
     u8 pmg_mask = 0;      // Bitmask of active PM0..PM3 (bits 0..3) for collision/priority
     u8 pf_mask = 0;       // Bitmask of active PF0..PF3 (bits 0..3) for collision
+    u8 raw_an = 0;        // Raw ANTIC AN0-AN2 bus value (for VBXE AttrMap RES HiRes<->CCR swap)
+    u8 colpf3 = 0;        // GTIA COLPF3 register for AN=7 when RES swaps HiRes->CCR
 };
 
 // Bus master performing a memory access (critical for VBXE MEMAC A/B CPU vs ANTIC routing)

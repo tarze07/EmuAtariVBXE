@@ -18,7 +18,13 @@ public:
     void write(u16 addr, u8 val);
 
     // Step 1 machine cycle (1.77 MHz PAL / 1.79 MHz NTSC)
-    void tickCycle();
+    void tickCycle(bool gtia_speaker = false);
+
+    // Hardware SIO serial interface (SEROUT callback + SERIN byte injection)
+    using SeroutCallback = void(*)(void* ctx, u8 byte);
+    void setSeroutCallback(SeroutCallback cb, void* ctx) { serout_cb_ = cb; serout_ctx_ = ctx; }
+    void receiveSerialByte(u8 byte);
+    void signalSerialOutputComplete();
 
     // True if POKEY is asserting /IRQ to CPU
     bool irqActive() const { return ((~irqst_) & irqen_) != 0; }
@@ -57,6 +63,10 @@ private:
     u8 irqst_ = 0xFF;  // Active low: 0 = interrupt pending
     u8 skctl_ = 0x03;
     u8 kbcode_ = 0xFF;
+    u8 serin_ = 0xFF;
+    bool gtia_speaker_ = false;
+    SeroutCallback serout_cb_ = nullptr;
+    void* serout_ctx_ = nullptr;
     bool key_down_ = false;
     bool shift_down_ = false;
 

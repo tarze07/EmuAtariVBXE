@@ -13,6 +13,7 @@
 #include "core/vbxe/vbxe.hpp"
 #include "core/media/media.hpp"
 #include "core/media/cartridge.hpp"
+#include "core/sio/sio_bus.hpp"
 
 namespace atari {
 
@@ -21,6 +22,7 @@ public:
     AtariSystem();
 
     bool initialize(const SystemConfig& cfg, std::string* error_out = nullptr);
+    void applyRuntimeConfig(const SystemConfig& cfg);
     void reset(bool cold = true);
 
     // Step execution
@@ -37,6 +39,9 @@ public:
     bool loadXex(const std::string& path);
     bool loadXexBytes(const std::vector<u8>& bytes);
     bool loadAtr(const std::string& path);
+    bool loadAtrBytes(const std::vector<u8>& bytes);
+    bool loadCas(const std::string& path);
+    bool loadCasBytes(const std::vector<u8>& bytes);
     bool loadCart(const std::string& path, std::string* error_out = nullptr);
     bool loadCartBytes(const std::vector<u8>& bytes, std::string* error_out = nullptr);
     bool loadOsRom(const std::string& path);
@@ -60,6 +65,7 @@ public:
 
     // Subsystem accessors
     const SystemConfig& config() const { return cfg_; }
+    SystemConfig& mutableConfig() { return cfg_; }
     MemoryBus& bus() { return bus_; }
     Mos6502C& cpu() { return cpu_; }
     Antic& antic() { return antic_; }
@@ -69,6 +75,9 @@ public:
     Pia6520& pia() { return pia_; }
     VbxeCore& vbxe() { return vbxe_; }
     Cartridge& cart() { return cart_; }
+    AtrDisk& disk() { return disk_; }
+    CasTape& tape() { return tape_; }
+    SioBus& sio() { return sio_; }
     u64 frameCount() const { return frame_count_; }
 
 private:
@@ -81,9 +90,11 @@ private:
     Pia6520 pia_;
     VbxeCore vbxe_;
     Cartridge cart_;
+    AtrDisk disk_;
+    CasTape tape_;
+    SioBus sio_;
     Antic antic_;
     Mos6502C cpu_;
-    AtrDisk disk_;
 
     std::vector<u32> framebuffer_;
     u64 frame_count_ = 0;

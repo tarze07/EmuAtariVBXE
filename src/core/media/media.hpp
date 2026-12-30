@@ -38,6 +38,28 @@ private:
     std::vector<u8> image_;
 };
 
+struct CasRecord {
+    u16 baud = 600;
+    u16 irg_ms = 0;
+    std::vector<u8> data;
+};
+
+// Atari 8-bit cassette image (.CAS) parser (FUJI / baud / data chunks).
+class CasTape {
+public:
+    bool loadFromFile(const std::string& path);
+    bool loadFromBytes(const std::vector<u8>& bytes);
+    void unload();
+    void rewind();
+
+    bool isLoaded() const { return !records_.empty(); }
+    const std::vector<CasRecord>& records() const { return records_; }
+    std::size_t recordCount() const { return records_.size(); }
+
+private:
+    std::vector<CasRecord> records_;
+};
+
 // File & format helpers
 bool readBinaryFile(const std::string& path, std::vector<u8>& out);
 bool parseXexBytes(const std::vector<u8>& bytes, XexImage& out);

@@ -579,20 +579,33 @@ void VbxeCore::renderColorClock(int /*scanline*/, int cc, const GtiaPixel gtia_h
         u8 pri_mask = ac.valid ? pri_regs_[ac.psel] : xdl_.ov_pri;
 
         if (ac.valid) {
-            if (gp.hires) {
-                if (gp.hires_on) {
-                    if (xcolor) {
-                        gtia_col = ac.pf1;
-                    } else {
-                        gtia_col = static_cast<u8>((ac.pf2 & 0xF0) | (ac.pf1 & 0x0E));
+            const bool is_pmg_layer = (gp.layer == GtiaLayer::PM0 || gp.layer == GtiaLayer::PM1 ||
+                                       gp.layer == GtiaLayer::PM2 || gp.layer == GtiaLayer::PM3);
+            if (!is_pmg_layer) {
+                const bool eff_hires = ac.res_swap ? !gp.hires : gp.hires;
+                if (eff_hires) {
+                    bool bit_on = gp.hires_on;
+                    if (ac.res_swap) {
+                        // Locally swapped from CCR -> HiRes: interpret AN0..AN2 as 2 hires pixels
+                        u8 pair = (gp.raw_an >= 4) ? (gp.raw_an & 0x03) : 0;
+                        bit_on = (i < 2) ? ((pair & 0x02) != 0) : ((pair & 0x01) != 0);
                     }
-                } else if (gp.layer == GtiaLayer::PF2) {
-                    gtia_col = ac.pf2 & col_mask;
+                    if (bit_on) {
+                        gtia_col = xcolor ? ac.pf1 : static_cast<u8>((ac.pf2 & 0xF0) | (ac.pf1 & 0x0E));
+                    } else if (gp.raw_an >= 4 || gp.layer == GtiaLayer::PF2) {
+                        gtia_col = ac.pf2 & col_mask;
+                    }
+                } else if (ac.res_swap && gp.hires) {
+                    // Locally swapped from HiRes -> CCR: AN=4->PF0, 5->PF1, 6->PF2, 7->PF3
+                    if (gp.raw_an == 4) gtia_col = ac.pf0 & col_mask;
+                    else if (gp.raw_an == 5) gtia_col = ac.pf1 & col_mask;
+                    else if (gp.raw_an == 6) gtia_col = ac.pf2 & col_mask;
+                    else if (gp.raw_an == 7) gtia_col = gp.colpf3 & col_mask;
+                } else {
+                    if (gp.layer == GtiaLayer::PF0) gtia_col = ac.pf0 & col_mask;
+                    else if (gp.layer == GtiaLayer::PF1) gtia_col = ac.pf1 & col_mask;
+                    else if (gp.layer == GtiaLayer::PF2) gtia_col = ac.pf2 & col_mask;
                 }
-            } else {
-                if (gp.layer == GtiaLayer::PF0) gtia_col = ac.pf0 & col_mask;
-                else if (gp.layer == GtiaLayer::PF1) gtia_col = ac.pf1 & col_mask;
-                else if (gp.layer == GtiaLayer::PF2) gtia_col = ac.pf2 & col_mask;
             }
         }
 
