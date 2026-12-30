@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstdlib>
 #include <vector>
 #include "core/system/atari_system.hpp"
 
@@ -63,6 +64,60 @@ TEST(AtariHardwareTest, PortbBankingRambo576kHas32Banks) {
     // Bit 4 = 1 -> main RAM again
     sys.pia().write(0xD301, 0xFF);
     EXPECT_EQ(sys.bus().read(0x4000, BusMaster::CPU), 0xEE);
+}
+
+TEST(AtariHardwareTest, MonoPokeyIsHeardOnBothChannelsWithCovoxEnabled) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.stereo_pokey = false;
+    cfg.covox_enabled = true;   // default: forces the stereo output path
+    ASSERT_TRUE(sys.initialize(cfg));
+
+    // Channel 1: pure tone, volume 15
+    sys.bus().cpuWrite(0xD208, 0x00);  // AUDCTL
+    sys.bus().cpuWrite(0xD20F, 0x03);  // SKCTL
+    sys.bus().cpuWrite(0xD200, 0x40);  // AUDF1
+    sys.bus().cpuWrite(0xD201, 0xAF);  // AUDC1
+    std::vector<i16> buf;
+    for (int f = 0; f < 10; ++f) { sys.runFrame(); sys.consumeStereoAudioSamples(buf); }
+    ASSERT_GT(buf.size(), 1000u);
+
+    long long left = 0, right = 0;
+    for (std::size_t i = 0; i + 1 < buf.size(); i += 2) {
+        left += std::abs(static_cast<int>(buf[i]));
+        right += std::abs(static_cast<int>(buf[i + 1]));
+    }
+    EXPECT_GT(left, 0);
+    EXPECT_GT(right, left / 2);   // right channel must not be silent
+}
+
+TEST(AtariHardwareTest, PokeyAudcDistortionBits) {
+    // AUDC $A0 = pure tone: a square wave at 63921 / (2 * (AUDF + 1)) Hz (64 kHz clock, PAL).
+    // AUDC $C0 = 4-bit poly ("buzzy bass"): not a plain square wave at that pitch.
+    auto crossings = [](u8 audc) {
+        AtariSystem sys;
+        SystemConfig cfg;
+        cfg.vbxe_enabled = false;
+        cfg.covox_enabled = false;
+        EXPECT_TRUE(sys.initialize(cfg));
+        sys.bus().cpuWrite(0xD208, 0x00);   // AUDCTL: 64 kHz base clock
+        sys.bus().cpuWrite(0xD20F, 0x03);   // SKCTL: polys running
+        sys.bus().cpuWrite(0xD200, 0x40);   // AUDF1 = 64
+        sys.bus().cpuWrite(0xD201, static_cast<u8>(audc | 0x0F));
+        std::vector<i16> buf;
+        for (int f = 0; f < 60; ++f) { sys.runFrame(); sys.consumeStereoAudioSamples(buf); }
+        int n = 0, frames = 0;
+        for (std::size_t i = 4410 * 2; i + 2 < buf.size(); i += 2, ++frames) {
+            if ((buf[i] < 0) != (buf[i + 2] < 0)) ++n;
+        }
+        return n * 44100.0 / frames / 2.0;   // Hz
+    };
+    const double expected = 63921.0 / (2.0 * 65.0);   // ~491.7 Hz
+    EXPECT_NEAR(crossings(0xA0), expected, expected * 0.03);
+    EXPECT_NEAR(crossings(0xE0), expected, expected * 0.03);
+    double buzzy = crossings(0xC0);
+    EXPECT_TRUE(buzzy < expected * 0.9 || buzzy > expected * 1.1) << buzzy;
 }
 
 TEST(AtariHardwareTest, PokeyRandomTimerIrqAndAudioOutput) {
@@ -319,7 +374,6 @@ TEST(AtariHardwareTest, StereoPokeyIndependentLeftAndRightChannels) {
 }
 
 #include "core/media/wav_writer.hpp"
-#include <cstdio>
 #include <filesystem>
 
 TEST(AtariHardwareTest, DeterministicSaveStateRoundTrip) {

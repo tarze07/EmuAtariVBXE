@@ -40,6 +40,8 @@ public:
 
     // Audio buffer retrieval (16-bit signed mono PCM samples)
     void consumeAudioSamples(std::vector<i16>& out);
+    // Level of the 4 tone channels only (0..1), without GTIA speaker or external DAC
+    float toneLevel() const;
 
     void saveState(class StateWriter& w) const;
     bool loadState(class StateReader& r);

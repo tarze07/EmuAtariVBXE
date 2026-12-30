@@ -199,10 +199,12 @@ void Pokey::clockChannel(int idx) {
     // Poly5 gating when bit 7 of AUDC is 0
     bool pass5 = ((dist & 0x04) != 0) || ((poly5_ & 1) != 0);
     if (pass5) {
-        if (dist & 0x02) {
+        // AUDC bit 5 ($20): pure tone; otherwise bit 6 ($40) selects poly4 over poly17/9.
+        // E.g. $A0/$E0 = pure tone, $C0 = poly4 ("buzzy bass"), $80 = poly17 noise.
+        if (dist & 0x01) {
             // Pure tone (toggle)
             c.output ^= 1;
-        } else if (dist & 0x01) {
+        } else if (dist & 0x02) {
             // 4-bit poly
             c.output = static_cast<u8>(poly4_ & 1);
         } else {
@@ -239,6 +241,16 @@ void Pokey::signalSerialOutputComplete() {
 }
 
 float Pokey::computeCurrentOutput() const {
+    // Max POKEY sum = 60 (4 * 15); mix GTIA console speaker (~25% level) + external DAC (Covox)
+    float pokey_level = toneLevel();
+    if (gtia_speaker_) {
+        pokey_level += 0.25f;
+    }
+    pokey_level += external_audio_;
+    return pokey_level;
+}
+
+float Pokey::toneLevel() const {
     int sum = 0;
     for (int i = 0; i < 4; ++i) {
         const auto& c = ch_[i];
@@ -256,13 +268,7 @@ float Pokey::computeCurrentOutput() const {
             if (out) sum += vol;
         }
     }
-    // Max POKEY sum = 60 (4 * 15); mix GTIA console speaker (~25% level) + external DAC (Covox)
-    float pokey_level = static_cast<float>(sum) / 60.0f;
-    if (gtia_speaker_) {
-        pokey_level += 0.25f;
-    }
-    pokey_level += external_audio_;
-    return pokey_level;
+    return static_cast<float>(sum) / 60.0f;
 }
 
 void Pokey::tickCycle(bool gtia_speaker, float external_audio) {
