@@ -52,7 +52,7 @@ jobs:
       - name: Build (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Run all 24 tests on Windows (including Klaus Dormann 6502)
+      - name: Run unit & Klaus Dormann 6502 functional tests on Windows
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Windows headless smoke test

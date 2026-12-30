@@ -20,7 +20,7 @@ Natywny emulator **Atari XL/XE** z pełną, sprzętowo zgodną emulacją karty *
   * Tryb pełnoekranowy (**`Alt+Enter`**, `--fullscreen`), nakładka **CRT Scanlines** (`--scanlines` + suwak przezroczystości) oraz wybór filtrowania **Nearest (pixel-perfect) / Linear**.
   * Kontrolery: klawiatura Atari, **2 joysticki** (Port 0: strzałki + `R-Ctrl` / Pad 1; Port 1: Numpad `8/2/4/6` + `0` / Pad 2) oraz **Paddles `POT0–POT3`** (opcjonalne sterowanie Paddle 0 myszą: `Mouse X + LPM`, `--mouse-paddle`).
   * Debugger (`F12`): Pauza/Wznów (`F6`), Krok instrukcji (`F7`), Krok skanlinii (`F8`), Krok ramki (`F9`), Reset (`F5`), Quick Save/Load (`F1`/`F10`), rejestry **6502C** + pełny 256-opkodowy disassembler z klikalnymi **breakpointami wykonania**, **watchpointami pamięci (Read/Write)** z automatyczną pauzą, **edytor hex 64 KB RAM** z edycją bajtów w locie oraz **VBXE FX Inspector** (rejestry, MEMAC A/B, dekoder XDL, dekoder BCB, palety `4 × 256`, hex `512 KB` VRAM).
-* **Weryfikacja i CI:** zestaw **33 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test**, deterministyczny test Save State, VBXE AttrMap `RES`, sprzętowy SIO 19200 baud + `.CAS`, głośnik GTIA, Covox 4-ch stereo, R-Time 8 RTC, mappery OSS/MegaCart/SDX, breakpointy/watchpointy, 2. joystick/Paddles i `config.ini`) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
+* **Weryfikacja i CI:** zestaw **36 testów GoogleTest** (w tym pełny, ~96-milionocyklowy **Klaus Dormann 6502 Functional Test**, bankowanie RAMBO 576K, bity zniekształcenia POKEY AUDC i miks stereo/mono z Covox, deterministyczny test Save State, VBXE AttrMap `RES`, sprzętowy SIO 19200 baud + `.CAS`, głośnik GTIA, Covox 4-ch stereo, R-Time 8 RTC, mappery OSS/MegaCart/SDX, breakpointy/watchpointy, 2. joystick/Paddles i `config.ini`) uruchamiany automatycznie przez GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Budowanie (Linux / macOS / Windows)
 
@@ -38,8 +38,8 @@ ctest --test-dir build --output-on-failure
 # Uruchomienie wbudowanego dema VBXE z nakładką CRT Scanlines i debuggerem (F12)
 ./build/emu_atari_vbxe --scanlines --debug
 
-# Uruchomienie z OS ROM / AltirraOS, programem .XEX i Stereo POKEY + Covox
-./build/emu_atari_vbxe --os altirraos.rom --xex demo_vbxe.xex --stereo --vbxe-ver 1.26 --vbxe-base d640
+# Uruchomienie z OS ROM / AltirraOS, pamięcią 576 KB (RAMBO 512K) i programem .XEX
+./build/emu_atari_vbxe --os altirraos.rom --memory 576k --xex demo_vbxe.xex --vbxe-ver 1.26 --vbxe-base d640
 
 # Uruchomienie kartridża .CAR/.ROM (np. SpartaDOS X + R-Time 8) lub taśmy .CAS
 ./build/emu_atari_vbxe --os atarixl.rom --cart sdx128.car
@@ -56,14 +56,14 @@ ctest --test-dir build --output-on-failure
 
 Gotowe paczki dostępne są w zakładce [Releases](https://github.com/tarze07/EmuAtariVBXE/releases):
 
-* **`emu-atari-vbxe-0.6.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
-* **`emu-atari-vbxe_0.6.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.6.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.6.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
+* **`emu-atari-vbxe-0.7.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
+* **`emu-atari-vbxe_0.7.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.7.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.7.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
 
 ### Uruchamianie na Windows (10 / 11 x64)
 
-1. Pobierz i rozpakuj `emu-atari-vbxe-0.6.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
+1. Pobierz i rozpakuj `emu-atari-vbxe-0.7.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
 2. Uruchom `emu_atari_vbxe.exe` (lub `Run_Debug.bat`, aby otworzyć od razu z panelem debuggera VBXE `F12`), albo z PowerShell/CMD:
 
 ```powershell
@@ -83,12 +83,12 @@ cpack --config build\CPackConfig.cmake -C Release -B dist
 
 ```bash
 # 64-bit Raspberry Pi OS (arm64)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.6.0_arm64.deb
-sudo apt install ./emu-atari-vbxe_0.6.0_arm64.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.7.0_arm64.deb
+sudo apt install ./emu-atari-vbxe_0.7.0_arm64.deb
 
 # 32-bit Raspberry Pi OS (armhf)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.6.0_armhf.deb
-sudo apt install ./emu-atari-vbxe_0.6.0_armhf.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.7.0_armhf.deb
+sudo apt install ./emu-atari-vbxe_0.7.0_armhf.deb
 
 # Uruchomienie (również z menu Gry / Emulator)
 emu_atari_vbxe

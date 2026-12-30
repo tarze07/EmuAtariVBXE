@@ -22,10 +22,14 @@ AtariSystem::AtariSystem()
 }
 
 void AtariSystem::applyRuntimeConfig(const SystemConfig& cfg) {
+    const bool stereo_disabled = cfg_.stereo_pokey && !cfg.stereo_pokey;
     cfg_ = cfg;
     bus_.configure(cfg_);
     gtia_.configure(cfg_.video_standard);
     pokey_.configure(cfg_.video_standard, 44100);
+    if (stereo_disabled) {
+        pokey_right_.reset();
+    }
     pokey_right_.configure(cfg_.video_standard, 44100);
     sio_.configure(cfg_.video_standard);
     antic_.configure(cfg_.video_standard);
@@ -80,6 +84,9 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
         // as a DOS would on real hardware: INIT routines often wait for VBLANK.
         if (!cfg_.os_rom_path.empty()) {
             for (int f = 0; f < kXexBootFrames; ++f) runFrame();
+            // Discard audio generated during silent OS cold-boot so playback starts with zero latency
+            std::vector<i16> discard_audio;
+            consumeStereoAudioSamples(discard_audio);
         }
         if (!loadXex(cfg_.xex_path)) {
             if (error_out) *error_out = "Failed to load XEX file: " + cfg_.xex_path;
