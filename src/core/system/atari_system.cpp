@@ -96,7 +96,7 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
         // With a real OS ROM, let it finish cold start first (interrupts, VBI, RTCLOK),
         // as a DOS would on real hardware: INIT routines often wait for VBLANK.
         if (!cfg_.os_rom_path.empty()) {
-            if (!disk_.isLoaded() && !runUntilDiskBoot(kXexMaxBootFrames)) {
+            if (!runUntilDiskBoot(kXexMaxBootFrames)) {
                 for (int f = 0; f < kXexBootFrames; ++f) runFrame();
             }
             // Discard audio generated during silent OS cold-boot so playback starts with zero latency

@@ -56,14 +56,14 @@ ctest --test-dir build --output-on-failure
 
 Gotowe paczki dostępne są w zakładce [Releases](https://github.com/tarze07/EmuAtariVBXE/releases):
 
-* **`emu-atari-vbxe-0.7.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
-* **`emu-atari-vbxe_0.7.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.7.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
-* **`emu-atari-vbxe_0.7.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
+* **`emu-atari-vbxe-0.8.0-win64.zip`** — **Windows 10 / 11 (64-bit, wersja portable — pojedynczy plik `emu_atari_vbxe.exe` ze statycznym SDL2 i Dear ImGui)**
+* **`emu-atari-vbxe_0.8.0_arm64.deb`** — **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.8.0_armhf.deb`** — **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS)**
+* **`emu-atari-vbxe_0.8.0_amd64.deb`** — **Debian / Ubuntu Linux (`x86_64`)**
 
 ### Uruchamianie na Windows (10 / 11 x64)
 
-1. Pobierz i rozpakuj `emu-atari-vbxe-0.7.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
+1. Pobierz i rozpakuj `emu-atari-vbxe-0.8.0-win64.zip` z [Releases](https://github.com/tarze07/EmuAtariVBXE/releases).
 2. Uruchom `emu_atari_vbxe.exe` (lub `Run_Debug.bat`, aby otworzyć od razu z panelem debuggera VBXE `F12`), albo z PowerShell/CMD:
 
 ```powershell
@@ -83,12 +83,12 @@ cpack --config build\CPackConfig.cmake -C Release -B dist
 
 ```bash
 # 64-bit Raspberry Pi OS (arm64)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.7.0_arm64.deb
-sudo apt install ./emu-atari-vbxe_0.7.0_arm64.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.8.0_arm64.deb
+sudo apt install ./emu-atari-vbxe_0.8.0_arm64.deb
 
 # 32-bit Raspberry Pi OS (armhf)
-wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.7.0_armhf.deb
-sudo apt install ./emu-atari-vbxe_0.7.0_armhf.deb
+wget https://github.com/tarze07/EmuAtariVBXE/releases/latest/download/emu-atari-vbxe_0.8.0_armhf.deb
+sudo apt install ./emu-atari-vbxe_0.8.0_armhf.deb
 
 # Uruchomienie (również z menu Gry / Emulator)
 emu_atari_vbxe

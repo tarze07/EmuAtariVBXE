@@ -105,6 +105,7 @@ public:
     Covox& covox() { return covox_; }
     RTime8& rtime8() { return rtime8_; }
     u64 frameCount() const { return frame_count_; }
+    bool isBootOptionHeld() const { return boot_option_held_; }
 
 private:
     SystemConfig cfg_{};

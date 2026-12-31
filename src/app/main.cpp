@@ -653,7 +653,7 @@ int main(int argc, char* argv[]) {
             readGamepad(gamepads[0], joy0, fire0, true);
             readGamepad(gamepads[1], joy1, fire1, false);
 
-            sys.gtia().setConsoleKeys(start_btn, select_btn, option_btn);
+            sys.gtia().setConsoleKeys(start_btn, select_btn, option_btn || sys.isBootOptionHeld());
             sys.setJoystick(0, joy0, fire0);
             sys.setJoystick(1, joy1, fire1);
         }
