@@ -91,7 +91,7 @@ private:
 
     void beginScanline();
     void fetchDisplayList();
-    void prepareScanlinePixels();
+    void prepareScanlinePixels(bool first_row);
     void doPmgDma(int cyc);
 
     static int modeTotalLines(u8 ir);
