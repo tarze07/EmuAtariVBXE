@@ -909,6 +909,75 @@ TEST(AtariHardwareTest, AnticBitmapModeFetchesOncePerModeLine) {
     EXPECT_EQ(lit_rows, 2);
 }
 
+TEST(AtariHardwareTest, AnticVscrollZoneFetchesEachModeLineOnce) {
+    // VSCROL=3: the first mode 4 line shows rows 3-7, the next one all 8 rows, the closing
+    // line rows 0-3. A full line inside the scroll zone must not fetch its data again when
+    // its row counter reaches VSCROL.
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    const u8 dl[] = { 0x64, 0x00, 0x30, 0x24, 0x04, 0x04, 0x41, 0x00, 0x10 };
+    for (std::size_t i = 0; i < sizeof(dl); ++i) sys.bus().ramByte(0x1000 + i) = dl[i];
+    for (int i = 0; i < 160; ++i) sys.bus().ramByte(0x3000 + i) = (i < 80) ? 0x01 : 0x00;
+    for (int i = 0; i < 16; ++i) sys.bus().ramByte(0x4000 + i) = (i >= 8) ? 0x55 : 0x00; // char 1: PF0
+    sys.bus().ramByte(0x2000) = 0x4C; sys.bus().ramByte(0x2001) = 0x00; sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+    sys.antic().write(0xD402, 0x00);
+    sys.antic().write(0xD403, 0x10);
+    sys.antic().write(0xD405, 0x03);  // VSCROL
+    sys.antic().write(0xD409, 0x40);  // CHBASE $4000
+    sys.antic().write(0xD400, 0x22);
+    sys.gtia().write(0xD01A, 0x00);  // COLBK
+    sys.gtia().write(0xD016, 0x46);  // COLPF0
+    sys.runFrame();
+    sys.runFrame();
+
+    const auto& fb = sys.framebuffer();
+    const int x = FB_WIDTH / 2;
+    const u32 bg = fb[static_cast<std::size_t>(100 * FB_WIDTH + x)];
+    int lit_rows = 0;
+    for (int y = 0; y < 40; ++y) {
+        if (fb[static_cast<std::size_t>(y * FB_WIDTH + x)] != bg) ++lit_rows;
+    }
+    EXPECT_EQ(lit_rows, 5 + 8);
+}
+
+TEST(AtariHardwareTest, AnticPlayfieldDmaLeavesCycles105To113ToCpu) {
+    // Wide text mode: playfield DMA ends before cycle 105, so code that follows a WSYNC gets
+    // cycles 105-113 (DLI chains that rewrite VDSLST right after WSYNC depend on it).
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    std::vector<u8> dl;
+    dl.push_back(0x42); dl.push_back(0x00); dl.push_back(0x30);
+    for (int i = 0; i < 20; ++i) dl.push_back(0x02);
+    dl.push_back(0x41); dl.push_back(0x00); dl.push_back(0x10);
+    for (std::size_t i = 0; i < dl.size(); ++i) sys.bus().ramByte(static_cast<u16>(0x1000 + i)) = dl[i];
+    sys.bus().ramByte(0x2000) = 0x4C; sys.bus().ramByte(0x2001) = 0x00; sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+    sys.antic().write(0xD402, 0x00);
+    sys.antic().write(0xD403, 0x10);
+    sys.antic().write(0xD400, 0x23);  // wide playfield, DL DMA
+    sys.runFrame();
+    sys.runFrame();
+
+    while (!(sys.antic().scanline() == 40 && sys.antic().cycle() == 0)) sys.tickCycle();
+    int halted_before_105 = 0;
+    for (int c = 0; c < CYCLES_PER_SCANLINE; ++c) {
+        const int cyc = sys.antic().cycle();
+        sys.tickCycle();
+        if (!sys.cpu().isHalted()) continue;
+        if (cyc >= 105) {
+            ADD_FAILURE() << "CPU halted by DMA on cycle " << cyc;
+        } else if (cyc >= 10) {
+            ++halted_before_105;
+        }
+    }
+    EXPECT_GT(halted_before_105, 40);
+}
+
 TEST(AtariHardwareTest, XexLongInitRunsAsNormalEmulationAndLoadingResumes) {
     // An INIT routine that runs for ~400 frames (an intro) must not be cut short: the
     // loader resumes with the next segment only when it returns, while frames keep running.
