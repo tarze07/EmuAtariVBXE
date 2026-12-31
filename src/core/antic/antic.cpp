@@ -278,8 +278,9 @@ void Antic::prepareScanlinePixels() {
     const bool is_char_mode = (mode >= 0x02 && mode <= 0x07);
     const bool first_row = (mode_line_ == 0) || (in_vscrol_ && mode_line_ == vscrol_);
 
-    // Fetch playfield bytes from RAM on first scanline of a character mode or every scanline of bitmap mode
-    if (!is_char_mode || first_row) {
+    // Fetch playfield bytes from RAM on the first scanline of each mode line only; the other
+    // scanlines of tall modes (bitmap 8/9/A/B/D, all text modes) reuse the same data
+    if (first_row) {
         for (int i = 0; i < nbytes; ++i) {
             pf_line_buf_[i] = bus_.read(msc_, BusMaster::ANTIC);
             msc_ = incMsc(msc_);

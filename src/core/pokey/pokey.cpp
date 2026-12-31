@@ -118,6 +118,10 @@ void Pokey::write(u16 addr, u8 val) {
             irqen_ = val;
             // Clearing a bit in IRQEN resets the corresponding latch in IRQST (sets it to 1)
             irqst_ |= static_cast<u8>(~irqen_);
+            // Bit 3 (serial output complete) is not a latch on real POKEY: it reflects the
+            // idle output shift register. Serial output is instantaneous here, so enabling
+            // it raises the IRQ at once (the OS SIO enables it after the last byte and waits).
+            if (irqen_ & 0x08) irqst_ &= ~0x08;
             break;
         case 0x0F: // SKCTL
             skctl_ = val;

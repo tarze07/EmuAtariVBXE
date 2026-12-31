@@ -860,3 +860,108 @@ TEST(AtariHardwareTest, SecondJoystickAndPaddlesPotScan) {
 }
 
 
+
+TEST(AtariHardwareTest, PokeySerialOutputCompleteIrqIsLevelNotLatch) {
+    // OS SIO sends a command frame with IRQEN=$10 (output needed), then enables $08 and
+    // waits for "transmission complete". With nothing being sent, it must fire at once.
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    sys.bus().cpuWrite(0xD20E, 0x10);              // IRQEN: serial output needed
+    sys.bus().cpuWrite(0xD20D, 0x31);              // SEROUT
+    EXPECT_EQ(sys.pokey().read(0xD20E) & 0x10, 0); // output-needed IRQ pending
+    sys.bus().cpuWrite(0xD20E, 0x08);              // IRQEN: transmission complete only
+    EXPECT_EQ(sys.pokey().read(0xD20E) & 0x08, 0); // complete IRQ asserted immediately
+    EXPECT_NE(sys.pokey().read(0xD20E) & 0x10, 0); // disabled latch cleared
+    sys.bus().cpuWrite(0xD20E, 0x00);
+    EXPECT_NE(sys.pokey().read(0xD20E) & 0x08, 0);
+}
+
+TEST(AtariHardwareTest, AnticBitmapModeFetchesOncePerModeLine) {
+    // Mode D is 2 scanlines tall: both scanlines show the same 40 bytes, and the next mode
+    // line continues at LMS+40 (it must not be consumed by the second scanline).
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    const u8 dl[] = { 0x4D, 0x00, 0x30, 0x0D, 0x41, 0x00, 0x10 }; // D LMS $3000, D, JVB
+    for (std::size_t i = 0; i < sizeof(dl); ++i) sys.bus().ramByte(0x1000 + i) = dl[i];
+    for (int i = 0; i < 40; ++i) sys.bus().ramByte(0x3000 + i) = 0xFF; // line 1: PF2
+    for (int i = 40; i < 80; ++i) sys.bus().ramByte(0x3000 + i) = 0x00; // line 2: background
+    sys.bus().ramByte(0x2000) = 0x4C; sys.bus().ramByte(0x2001) = 0x00; sys.bus().ramByte(0x2002) = 0x20;
+    sys.cpu().setPC(0x2000);
+    sys.antic().write(0xD402, 0x00);
+    sys.antic().write(0xD403, 0x10);
+    sys.antic().write(0xD400, 0x22);
+    sys.gtia().write(0xD01A, 0x00);  // COLBK
+    sys.gtia().write(0xD018, 0x46);  // COLPF2
+    sys.runFrame();
+    sys.runFrame();
+
+    const auto& fb = sys.framebuffer();
+    const int x = FB_WIDTH / 2;
+    const u32 bg = fb[static_cast<std::size_t>(100 * FB_WIDTH + x)];
+    int lit_rows = 0;
+    for (int y = 0; y < 20; ++y) {
+        if (fb[static_cast<std::size_t>(y * FB_WIDTH + x)] != bg) ++lit_rows;
+    }
+    EXPECT_EQ(lit_rows, 2);
+}
+
+TEST(AtariHardwareTest, XexLongInitRunsAsNormalEmulationAndLoadingResumes) {
+    // An INIT routine that runs for ~400 frames (an intro) must not be cut short: the
+    // loader resumes with the next segment only when it returns, while frames keep running.
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    std::vector<u8> xex = {
+        0xFF, 0xFF,
+        // $2000: LDY #2 / LDX #200 / wait VCOUNT=0 / wait VCOUNT!=0 / DEX,BNE / DEY,BNE /
+        //        LDA #$5A / STA $80 / RTS
+        0x00, 0x20, 0x19, 0x20,
+        0xA0, 0x02,             // 2000 LDY #$02
+        0xA2, 0xC8,             // 2002 LDX #$C8
+        0xAD, 0x0B, 0xD4,       // 2004 LDA VCOUNT
+        0xD0, 0xFB,             // 2007 BNE $2004
+        0xAD, 0x0B, 0xD4,       // 2009 LDA VCOUNT
+        0xF0, 0xFB,             // 200C BEQ $2009
+        0xCA,                   // 200E DEX
+        0xD0, 0xF3,             // 200F BNE $2004
+        0x88,                   // 2011 DEY
+        0xD0, 0xEE,             // 2012 BNE $2002
+        0xA9, 0x5A,             // 2014 LDA #$5A
+        0x85, 0x80,             // 2016 STA $80
+        0x60,                   // 2018 RTS
+        0xEA,                   // 2019 (pad)
+        0xE2, 0x02, 0xE3, 0x02, 0x00, 0x20,                   // INITAD = $2000
+        0x00, 0x30, 0x06, 0x30,                               // $3000: main program
+        0xA9, 0x99, 0x85, 0x81, 0x4C, 0x04, 0x30,             // LDA #$99 / STA $81 / JMP *
+        0xE0, 0x02, 0xE1, 0x02, 0x00, 0x30                    // RUNAD = $3000
+    };
+    ASSERT_TRUE(sys.loadXexBytes(xex));
+    EXPECT_EQ(sys.bus().ramByte(0x3000), 0x00);   // next segment not loaded yet
+    for (int f = 0; f < 300; ++f) sys.runFrame();
+    EXPECT_EQ(sys.bus().ramByte(0x0080), 0x00);   // INIT still running (no 10M-cycle cut-off)
+    EXPECT_EQ(sys.bus().ramByte(0x3000), 0x00);
+    for (int f = 0; f < 150; ++f) sys.runFrame();
+    EXPECT_EQ(sys.bus().ramByte(0x0080), 0x5A);   // INIT completed
+    EXPECT_EQ(sys.bus().ramByte(0x3000), 0xA9);   // loading resumed
+    EXPECT_EQ(sys.bus().ramByte(0x0081), 0x99);   // RUNAD program is running
+}
+
+TEST(AtariHardwareTest, BootOptionKeyHeldOnlyWithBasicRomAndReleased) {
+    AtariSystem sys;
+    SystemConfig cfg;
+    cfg.vbxe_enabled = false;
+    cfg.basic_enabled = false;
+    ASSERT_TRUE(sys.initialize(cfg));
+    EXPECT_NE(sys.gtia().read(0xD01F) & 0x04, 0);  // no BASIC ROM: Option not held
+
+    ASSERT_TRUE(sys.bus().loadBasicRom(std::vector<u8>(8192, 0x60)));
+    sys.reset(true);
+    EXPECT_EQ(sys.gtia().read(0xD01F) & 0x04, 0);  // held during cold start
+    for (int f = 0; f < 40; ++f) sys.runFrame();
+    EXPECT_NE(sys.gtia().read(0xD01F) & 0x04, 0);  // released afterwards
+}

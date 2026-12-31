@@ -7,6 +7,19 @@ namespace atari {
 namespace {
 // Frames of OS cold start (~2.4 s PAL) before an .XEX given on the command line is loaded.
 constexpr int kXexBootFrames = 120;
+constexpr u64 kBootOptionFrames = 30;
+// The .XEX is loaded at the moment the OS cold start calls SIOV ($E459) to boot from D1:
+// (the point where a DOS would take over). The OS is fully initialised there, outside any
+// critical section (CRITIC = 0) and before it falls back to the self-test program, whose
+// ROM and interrupt vectors would otherwise be left behind. kXexBootFrames is a fallback.
+constexpr u16 kSiov = 0xE459;
+constexpr u16 kDdevic = 0x0300;
+constexpr int kXexMaxBootFrames = 600;
+// INIT routines return here via RTS ($FFFE pushed); loading resumes when the CPU reaches it.
+constexpr u16 kXexReturnSentinel = 0xFFFF;
+// INIT routines shorter than this finish inside loadXexBytes(); longer ones (intros, title
+// screens waiting for a key) keep running as normal emulation, with video, audio and input.
+constexpr u64 kXexSyncInitCycles = 200'000;
 }
 
 AtariSystem::AtariSystem()
@@ -83,7 +96,9 @@ bool AtariSystem::initialize(const SystemConfig& cfg, std::string* error_out) {
         // With a real OS ROM, let it finish cold start first (interrupts, VBI, RTCLOK),
         // as a DOS would on real hardware: INIT routines often wait for VBLANK.
         if (!cfg_.os_rom_path.empty()) {
-            for (int f = 0; f < kXexBootFrames; ++f) runFrame();
+            if (!disk_.isLoaded() && !runUntilDiskBoot(kXexMaxBootFrames)) {
+                for (int f = 0; f < kXexBootFrames; ++f) runFrame();
+            }
             // Discard audio generated during silent OS cold-boot so playback starts with zero latency
             std::vector<i16> discard_audio;
             consumeStereoAudioSamples(discard_audio);
@@ -116,14 +131,19 @@ void AtariSystem::reset(bool cold) {
     antic_.reset();
 
     gtia_.setCartridgeRd5(cart_.rd5());
-    // Hold Option key on boot if BASIC disabled
-    gtia_.setConsoleKeys(false, false, !cfg_.basic_enabled);
+    // Hold Option key on boot if BASIC is disabled (only matters with a BASIC ROM loaded).
+    // It is released after kBootOptionFrames: the OS reads it early in cold start, and some
+    // programs treat a held Option as a request to skip themselves (e.g. Atarimax carts).
+    boot_option_held_ = !cfg_.basic_enabled && bus_.hasBasicRom();
+    gtia_.setConsoleKeys(false, false, boot_option_held_);
 
     // Default PORTB: OS ON (bit 0=1), BASIC controlled by cfg, Self-Test OFF (bit 7=1)
     u8 portb = cfg_.basic_enabled ? 0xFD : 0xFF;
     pia_.write(0xD301, portb);
 
     cpu_.reset();
+    xex_loading_ = false;
+    xex_ = XexImage{};
     last_trap_ = DebugTrapEvent{};
     ignore_bp_once_ = false;
     std::fill(framebuffer_.begin(), framebuffer_.end(), 0xFF000000u);
@@ -208,6 +228,27 @@ bool AtariSystem::loadCartBytes(const std::vector<u8>& bytes, std::string* error
     return true;
 }
 
+bool AtariSystem::runUntilDiskBoot(int max_frames) {
+    // Step until the OS enters SIOV for device D1: (DDEVIC = $31) during its boot attempt.
+    for (int f = 0; f < max_frames; ++f) {
+        antic_.clearFrameCompleted();
+        while (!antic_.frameCompleted()) {
+            if (cpu_.atInstructionBoundary() && cpu_.pc() == kSiov && bus_.ramByte(kDdevic) == 0x31) {
+                return true;
+            }
+            tickCycle();
+        }
+        endFrame();
+    }
+    return false;
+}
+
+void AtariSystem::enableInterruptsForXex() {
+    // A DOS runs INIT/RUN code with IRQs enabled and in binary mode. With I set, the OS also
+    // skips the deferred VBI (timers CDTMV2-5, VVBLKD) that many games wait on.
+    cpu_.setP(static_cast<u8>(cpu_.p() & ~(Mos6502C::FLAG_I | Mos6502C::FLAG_D)));
+}
+
 bool AtariSystem::loadXex(const std::string& path) {
     std::vector<u8> bytes;
     if (!readBinaryFile(path, bytes)) return false;
@@ -224,8 +265,26 @@ bool AtariSystem::loadXexBytes(const std::vector<u8>& bytes) {
     bus_.ramByte(0x02E2) = 0;
     bus_.ramByte(0x02E3) = 0;
 
-    // Load segments sequentially, executing any INITAD ($02E2-$02E3) routine via full system stepping
-    for (const auto& seg : img.segments) {
+    xex_ = std::move(img);
+    xex_next_segment_ = 0;
+    xex_loading_ = true;
+    continueXexLoad();
+
+    for (u64 c = 0; c < kXexSyncInitCycles && xex_loading_ && !cpu_.isJammed(); ++c) {
+        if (cpu_.atInstructionBoundary() && cpu_.pc() == kXexReturnSentinel) {
+            continueXexLoad();  // leaves PC at RUNAD once the last segment is loaded
+            continue;
+        }
+        tickCycle();
+    }
+    return true;
+}
+
+void AtariSystem::continueXexLoad() {
+    // Load segments in order like a DOS binary loader; stop at each INITAD ($02E2-$02E3)
+    // routine and let it run, resuming when it returns to kXexReturnSentinel.
+    while (xex_next_segment_ < xex_.segments.size()) {
+        const XexSegment& seg = xex_.segments[xex_next_segment_++];
         bus_.ramByte(0x02E2) = 0;
         bus_.ramByte(0x02E3) = 0;
 
@@ -237,35 +296,28 @@ bool AtariSystem::loadXexBytes(const std::vector<u8>& bytes) {
         u16 init_addr = static_cast<u16>(bus_.ramByte(0x02E2) |
                                          (static_cast<u16>(bus_.ramByte(0x02E3)) << 8));
         if (init_addr != 0) {
-            // Push synthetic return address ($FFFE -> RTS returns to $FFFF sentinel)
-            constexpr u16 kReturnSentinel = 0xFFFF;
             u8 sp = cpu_.sp();
-            bus_.ramByte(static_cast<u16>(0x0100 | sp--)) = static_cast<u8>((kReturnSentinel - 1) >> 8);
-            bus_.ramByte(static_cast<u16>(0x0100 | sp--)) = static_cast<u8>((kReturnSentinel - 1) & 0xFF);
+            bus_.ramByte(static_cast<u16>(0x0100 | sp--)) = static_cast<u8>((kXexReturnSentinel - 1) >> 8);
+            bus_.ramByte(static_cast<u16>(0x0100 | sp--)) = static_cast<u8>((kXexReturnSentinel - 1) & 0xFF);
             cpu_.setSP(sp);
             cpu_.setPC(init_addr);
-
-            constexpr u64 kMaxInitCycles = 10'000'000;
-            for (u64 c = 0; c < kMaxInitCycles; ++c) {
-                if (cpu_.atInstructionBoundary() && cpu_.pc() == kReturnSentinel) {
-                    break;
-                }
-                if (cpu_.isJammed()) break;
-                tickCycle();
-            }
+            enableInterruptsForXex();
+            return;
         }
     }
 
+    xex_loading_ = false;
     u16 run_addr = static_cast<u16>(bus_.ramByte(0x02E0) |
                                     (static_cast<u16>(bus_.ramByte(0x02E1)) << 8));
+    enableInterruptsForXex();
     if (run_addr != 0) {
         cpu_.setPC(run_addr);
-    } else if (img.has_run_addr) {
-        cpu_.setPC(img.run_addr);
-    } else if (!img.segments.empty()) {
-        cpu_.setPC(img.segments.front().start_addr);
+    } else if (xex_.has_run_addr) {
+        cpu_.setPC(xex_.run_addr);
+    } else if (!xex_.segments.empty()) {
+        cpu_.setPC(xex_.segments.front().start_addr);
     }
-    return true;
+    xex_ = XexImage{};
 }
 
 void AtariSystem::stepInstruction() {
@@ -479,6 +531,10 @@ void AtariSystem::tickCycle() {
     cpu_.setIrqLine(pokey_.irqActive() || vbxe_.irqActive());
     cpu_.setHalt(halt_cpu);
 
+    if (xex_loading_ && !halt_cpu && cpu_.atInstructionBoundary() && cpu_.pc() == kXexReturnSentinel) {
+        continueXexLoad();
+    }
+
     if (!halt_cpu && !handleHleSio()) {
         cpu_.tickCycle();
         if (bus_.hasWatchTrap()) {
@@ -525,7 +581,15 @@ void AtariSystem::runFrame() {
             return;
         }
     }
+    endFrame();
+}
+
+void AtariSystem::endFrame() {
     ++frame_count_;
+    if (boot_option_held_ && frame_count_ >= kBootOptionFrames) {
+        boot_option_held_ = false;
+        gtia_.setConsoleKeys(false, false, false);
+    }
 }
 
 void AtariSystem::runCycles(u64 cycles) {
