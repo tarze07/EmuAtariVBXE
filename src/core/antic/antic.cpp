@@ -5,6 +5,11 @@
 
 namespace atari {
 
+namespace {
+// Playfield DMA never steals cycles 105-113 (see prepareScanlinePixels)
+constexpr int kPlayfieldDmaEndCycle = 105;
+}
+
 Antic::Antic(MemoryBus& bus, Gtia& gtia) : bus_(bus), gtia_(gtia) {
     configure(VideoStandard::PAL);
     reset();
@@ -256,15 +261,18 @@ void Antic::beginScanline() {
         return;
     }
 
+    // The scanline right after a display list fetch is the first row of the mode line, whatever
+    // its row number (inside a vertical scroll zone the first line starts at row VSCROL)
+    const bool first_row = need_dl_fetch_;
     if (need_dl_fetch_) {
         fetchDisplayList();
         need_dl_fetch_ = false;
     }
 
-    prepareScanlinePixels();
+    prepareScanlinePixels(first_row);
 }
 
-void Antic::prepareScanlinePixels() {
+void Antic::prepareScanlinePixels(bool first_row) {
     const u8 mode = ir_ & 0x0F;
     const u8 pf_width = dmactl_ & 0x03;
 
@@ -276,7 +284,23 @@ void Antic::prepareScanlinePixels() {
     const bool hscrol_en = (ir_ & 0x10) != 0;
     const int nbytes = modeBytesPerLine(mode, pf_width, hscrol_en);
     const bool is_char_mode = (mode >= 0x02 && mode <= 0x07);
-    const bool first_row = (mode_line_ == 0) || (in_vscrol_ && mode_line_ == vscrol_);
+
+    // Playfield DMA timing. The DMA clock starts at cycle 10/18/26 for a wide/normal/narrow fetch
+    // width, one cycle later for every 2 in HSCROL. Character names are fetched on the clock,
+    // bitmap data 2 cycles and character data 3 cycles after it, every 2 cycles (modes 2-5, D-F),
+    // 4 cycles (6-7, A-C) or 8 cycles (8-9). No playfield DMA cycle is taken from cycle 105 on:
+    // the remaining fetches of a wide line land in HBLANK without halting the CPU, so code that
+    // follows a WSYNC keeps cycles 105-113 (DLI chains rely on that).
+    int fetch_width = pf_width;
+    if (hscrol_en && fetch_width < 3) ++fetch_width;
+    const int dma_clock_start = (fetch_width == 3 ? 10 : (fetch_width == 2 ? 18 : 26)) +
+                                (hscrol_en ? ((hscrol_ & 0x0E) >> 1) : 0);
+    const int dma_step = (mode == 0x08 || mode == 0x09) ? 8
+                       : ((mode == 0x06 || mode == 0x07 || (mode >= 0x0A && mode <= 0x0C)) ? 4 : 2);
+    auto stealPlayfieldCycle = [&](int i, int offset) {
+        const int cyc = dma_clock_start + offset + i * dma_step;
+        if (cyc < kPlayfieldDmaEndCycle) dma_steal_map_[cyc] = 1;
+    };
 
     // Fetch playfield bytes from RAM on the first scanline of each mode line only; the other
     // scanlines of tall modes (bitmap 8/9/A/B/D, all text modes) reuse the same data
@@ -284,8 +308,7 @@ void Antic::prepareScanlinePixels() {
         for (int i = 0; i < nbytes; ++i) {
             pf_line_buf_[i] = bus_.read(msc_, BusMaster::ANTIC);
             msc_ = incMsc(msc_);
-            int dma_cyc = 16 + i * 2;
-            if (dma_cyc < CYCLES_PER_SCANLINE) dma_steal_map_[dma_cyc] = 1;
+            stealPlayfieldCycle(i, is_char_mode ? 0 : 2);
         }
     }
 
@@ -315,8 +338,7 @@ void Antic::prepareScanlinePixels() {
                 glyph = bus_.read(static_cast<u16>(font_base + code * 8 + (glyph_row & 7)), BusMaster::ANTIC);
             }
             ch_data_buf_[i] = glyph;
-            int dma_cyc = 17 + i * 2;
-            if (dma_cyc < CYCLES_PER_SCANLINE) dma_steal_map_[dma_cyc] = 1;
+            stealPlayfieldCycle(i, 3);
         }
     }
 
@@ -327,8 +349,6 @@ void Antic::prepareScanlinePixels() {
     int vis_end_cc   = (pf_width == 1) ? 192 : (pf_width == 2 ? 208 : 224);
 
     // Start color clock of fetched data (shifted by HSCROL if enabled)
-    int fetch_width = pf_width;
-    if (hscrol_en && fetch_width < 3) ++fetch_width;
     int data_start_cc = (fetch_width == 1) ? 64 : (fetch_width == 2 ? 48 : 32);
     if (hscrol_en) {
         data_start_cc += static_cast<int>(hscrol_) - 16;
