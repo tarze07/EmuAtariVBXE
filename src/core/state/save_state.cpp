@@ -389,6 +389,9 @@ bool AtariSystem::loadStateFromBytes(const std::vector<u8>& bytes) {
     if (r.readU8() != 'A' || r.readU8() != 'V' || r.readU8() != 'X' || r.readU8() != 'S') {
         return false;
     }
+    // A saved state does not include a pending .XEX load: drop it
+    xex_loading_ = false;
+    xex_ = XexImage{};
     u32 version = r.readU32();
     if (version != 1 && version != 2) {
         return false;

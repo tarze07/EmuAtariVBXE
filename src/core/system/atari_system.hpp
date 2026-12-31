@@ -131,7 +131,17 @@ private:
     bool ignore_bp_once_ = false;
     u64 frame_count_ = 0;
 
+    // .XEX binary loader in progress (an INIT routine is running between segments)
+    XexImage xex_;
+    std::size_t xex_next_segment_ = 0;
+    bool xex_loading_ = false;
+    bool boot_option_held_ = false;
+
     bool handleHleSio();
+    bool runUntilDiskBoot(int max_frames);
+    void enableInterruptsForXex();
+    void continueXexLoad();
+    void endFrame();
 };
 
 } // namespace atari
